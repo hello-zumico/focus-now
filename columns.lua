@@ -335,6 +335,8 @@ grouped_addrs = {}
 local function group_bar_overhead()
   local h, g = 22, 5
   if hl and hl.get_config then
+    local enabled = hl.get_config("group.groupbar.enabled")
+    if enabled == false or enabled == 0 then return 0 end
     h = tonumber(hl.get_config("group.groupbar.height")) or h
     g = tonumber(hl.get_config("group.groupbar.gaps_in")) or g
   end

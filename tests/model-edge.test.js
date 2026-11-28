@@ -258,3 +258,101 @@ test("active floating workspace detection checks tags and saved layout modes", (
   assert.match(code, /mode%s\*=%s\*"floating"/)
   assert.match(code, /default%s\*=%s\*"floating"/)
 })
+
+test("group normalization covers colors, orientation, and height bounds", () => {
+  const normalized = M.normalizeGroups({
+    orientation: "sideways",
+    height: "12.6",
+    borderActive: "rgb(F5C211)",
+    borderInactive: "#8A6D00CC",
+    activeText: "junk",
+    activeBackground: "rgba(3AA0FF66)",
+    inactiveText: "#ZZZ",
+    inactiveBackground: "#ABCDEF"
+  })
+  assert.equal(normalized.enabled, true)
+  assert.equal(normalized.orientation, "horizontal")
+  assert.equal(normalized.height, 16)
+  assert.equal(normalized.borderActive, "#f5c211")
+  assert.equal(normalized.borderInactive, "#8a6d00cc")
+  assert.equal(normalized.activeText, "#ffffffff")
+  assert.equal(normalized.activeBackground, "#3aa0ff66")
+  assert.equal(normalized.inactiveText, "#ffffffff")
+  assert.equal(normalized.inactiveBackground, "#abcdef")
+  const vertical = M.normalizeGroups({ orientation: "vertical", height: 99, enabled: false })
+  assert.equal(vertical.enabled, false)
+  assert.equal(vertical.orientation, "vertical")
+  assert.equal(vertical.height, 48)
+  // Strip position: one of the four edges, anything else falls back to top.
+  assert.equal(M.normalizeGroups({ position: "bottom" }).position, "bottom")
+  assert.equal(M.normalizeGroups({ position: "left" }).position, "left")
+  assert.equal(M.normalizeGroups({ position: "right" }).position, "right")
+  assert.equal(M.normalizeGroups({ position: "middle" }).position, "top")
+  assert.equal(M.normalizeGroups({}).position, "top")
+  // Color history: ten normalized slots, duplicates collapse, junk drops.
+  const hist = M.normalizeColorHistory(["#F5C211", "junk", "#f5c211", "#abcdef", null])
+  assert.deepEqual(hist, ["#f5c211", "#abcdef"])
+  assert.equal(M.normalizeColorHistory("nope").length, 0)
+  const many = []
+  for (let i = 0; i < 15; i++) many.push("#" + String(i).padStart(6, "0"))
+  assert.equal(M.normalizeColorHistory(many).length, 10)
+})
+
+test("group border colors convert to Hyprland rgb/rgba forms", () => {
+  assert.equal(M.toHlColor("#f5c211"), "rgb(f5c211)")
+  assert.equal(M.toHlColor("#f5c211cc"), "rgba(f5c211cc)")
+  assert.equal(M.toHlColor("rgb(ABCDEF)"), "rgb(abcdef)")
+})
+
+test("group bars mark the visible member and stay monitor-local", () => {
+  const mons = M.parseMonitors(JSON.stringify([
+    { id: 0, name: "eDP-1", x: 0, y: 0, width: 1000, height: 800, scale: 1,
+      activeWorkspace: { name: "1" }, specialWorkspace: { name: "" } }
+  ]))
+  const clients = [
+    win("a", 10, 40, 900, 700, { class: "solo", title: "" }),
+    win("b", 10, 40, 900, 700, { class: "one", title: "One", grouped: ["a", "b"], visible: true }),
+    win("c", 10, 40, 900, 700, { class: "two", title: "", grouped: ["a", "b"], visible: false }),
+    win("d", 500, 40, 400, 300, { class: "hidden-ws", grouped: ["d", "e"], visible: true,
+      workspace: { id: 9, name: "9" } })
+  ]
+  // Group member addresses come from the grouped array; "a" is b/c's group
+  // member "a"? Keep addresses consistent: a is solo, b and c form the group.
+  clients[1].grouped = ["b", "c"]
+  clients[2].grouped = ["b", "c"]
+  clients[3].grouped = ["d", "e"]
+  const bars = M.groupBars(clients, mons, "top", { "1": "lua:tree" })
+  assert.equal(bars.length, 1)
+  const bar = bars[0]
+  assert.equal(bar.monitorName, "eDP-1")
+  assert.equal(bar.x, 10)
+  assert.equal(bar.y, 40)
+  assert.equal(bar.w, 900)
+  assert.equal(bar.h, 700)
+  assert.equal(bar.ws, "1")
+  // `outside` — real strip space: native extents always reserve top; off-top
+  // edges only on the lua layouts that inset the client.
+  assert.equal(bar.outside, true)
+  assert.equal(M.groupBars(clients, mons, "bottom", { "1": "lua:tree" })[0].outside, true)
+  assert.equal(M.groupBars(clients, mons, "left", { "1": "lua:columns" })[0].outside, true)
+  assert.equal(M.groupBars(clients, mons, "left", { "1": "dwindle" })[0].outside, false)
+  assert.equal(M.groupBars(clients, mons, "bottom", {})[0].outside, false)
+  assert.equal(M.groupBars(clients, mons, "top", { "1": "dwindle" })[0].outside, true)
+  assert.deepEqual(bar.members.map(m => m.address), ["b", "c"])
+  assert.deepEqual(bar.members.map(m => m.active), [true, false])
+  assert.deepEqual(bar.members.map(m => m.title), ["One", ""])
+  assert.deepEqual(bar.members.map(m => m.klass), ["one", "two"])
+})
+
+test("group bars skip non-visible workspaces and malformed groups", () => {
+  const mons = M.parseMonitors(JSON.stringify([
+    { id: 0, name: "eDP-1", x: 0, y: 0, width: 1000, height: 800, scale: 1,
+      activeWorkspace: { name: "1" } }
+  ]))
+  const hidden = win("h", 0, 0, 100, 100, { grouped: ["h", "i"], visible: true,
+    workspace: { id: 2, name: "2" } })
+  const unmapped = win("u", 0, 0, 100, 100, { grouped: ["u", "v"], visible: true, mapped: false })
+  assert.deepEqual(M.groupBars([hidden, unmapped], mons), [])
+  assert.deepEqual(M.groupBars("nope", mons), [])
+  assert.deepEqual(M.groupBars([hidden], null), [])
+})

@@ -73,10 +73,38 @@ Item {
     if (bins.node) root.binNode = bins.node
   }
 
+  // Group-tab overlay state: the raw clients + monitors snapshots the
+  // group model is built from, and whether the service has written the
+  // compositor-side group look (groupbar suppression + border colors).
+  property var groupClients: []
+  property var groupMonitors: ({})
+  property bool groupLookApplied: false
+  property var groupLookSaved: null
+  readonly property var groupBarsList: config.groups.enabled
+    ? Model.groupBars(groupClients, groupMonitors, config.groups.position, root.groupLayoutsByWs) : []
+
+  // Workspace name → live layout, so the group-strip model knows which
+  // edges the layout really reserves space on (lua insets vs native top).
+  readonly property var groupLayoutsByWs: {
+    var map = {}
+    var list = root.workspaces || []
+    for (var i = 0; i < list.length; i++) {
+      var ws = list[i]
+      if (ws && ws.name) map[ws.name] = ws.layout
+    }
+    return map
+  }
+
+  // The config-load path sets rawConfig before configLoaded, so the first
+  // group-look sync can run before its own guard is satisfied — re-run when
+  // the flag lands.
+  onConfigLoadedChanged: if (configLoaded) syncGroupLook()
+
   onConfigChanged: {
     if (!root.ipcOwner) return
     syncBins()
     syncBridges()
+    syncGroupLook()
     if (!config.enabled) {
       root.clearManagedWindow()
       pendingAddress = ""
@@ -134,6 +162,104 @@ Item {
   function setHeightMultiplier(value) { saveConfig({ heightMultiplier: Model.nearestMultiplier(value, 0.85) }) }
   function stepWidth(direction) { saveConfig({ widthMultiplier: Model.stepMultiplier(config.widthMultiplier, direction) }) }
   function stepHeight(direction) { saveConfig({ heightMultiplier: Model.stepMultiplier(config.heightMultiplier, direction) }) }
+  function setGroupsOption(patch) {
+    var merged = Object.assign({}, (rawConfig && rawConfig.groups) || {}, patch || {})
+    saveConfig({ groups: merged })
+  }
+  function setGroupsEnabled(value) { setGroupsOption({ enabled: !!value }) }
+  function setGroupsOrientation(value) { setGroupsOption({ orientation: value === "vertical" ? "vertical" : "horizontal" }) }
+  function setGroupsPosition(value) {
+    var v = String(value || "top")
+    if (["top", "bottom", "left", "right"].indexOf(v) < 0) v = "top"
+    setGroupsOption({ position: v })
+  }
+  function setGroupsColor(key, value) {
+    if (["borderActive", "borderInactive", "activeText", "activeBackground",
+         "inactiveText", "inactiveBackground"].indexOf(key) < 0) return
+    setGroupsOption({ [key]: String(value || "") })
+  }
+  // The picker's saved slots: newest first, duplicates removed, capped at
+  // ten so the slot row never scrolls.
+  function recordColorHistory(value) {
+    var v = Model.normalizeColor(value, "")
+    if (!v) return
+    var h = config.colorHistory || []
+    var out = [v]
+    for (var i = 0; i < h.length && out.length < 10; i++) {
+      if (h[i] !== v) out.push(h[i])
+    }
+    saveConfig({ colorHistory: out })
+  }
+  function setGroupsHeight(value) { setGroupsOption({ height: Math.round(Number(value) || 26) }) }
+  function stepGroupsHeight(direction) {
+    var h = config.groups.height
+    setGroupsHeight(Math.max(16, Math.min(48, h + (direction > 0 ? 2 : -2))))
+  }
+
+  // The overlay replaces the native groupbar's visuals but keeps its
+  // decoration reservation: enabled with fully transparent colors, no
+  // titles, and zero indicators it reserves exactly our tab height (per
+  // member when stacked) inside the slot, above the client — the overlay
+  // draws into that band, and the native hit-testing under it still
+  // switches members on click. A reload restores user options, so the
+  // configreloaded event re-arms the sync.
+  function syncGroupLook() {
+    if (!root.ipcOwner || root.destroyed || !root.configLoaded) return
+    var g = config.groups
+    var lua
+    if (g.enabled) {
+      if (!root.groupLookSaved) {
+        // Save the user's groupbar options once so disabling restores them.
+        groupLookProbeProc.running = false
+        groupLookProbeProc.running = true
+        return
+      }
+      var tabH = Math.max(16, Math.min(48, g.height || 26))
+      if (g.position === "top") {
+        // Extents reserve the band inside the slot: unit = gaps_out +
+        // indicator + gap + height = tabH exactly (per member when stacked).
+        lua = 'hl.config({group={col={border_active="' + Model.toHlColor(g.borderActive)
+          + '",border_inactive="' + Model.toHlColor(g.borderInactive) + '"},groupbar={enabled=true'
+          + ',stacked=' + (g.orientation === "vertical" ? "true" : "false")
+          + ',gaps_out=0,height=' + tabH
+          + ',indicator_height=0,indicator_gap=0,render_titles=false,gradients=true'
+          + ',col={active="rgba(00000000)",inactive="rgba(00000000)",locked_active="rgba(00000000)",locked_inactive="rgba(00000000)"}}}})'
+      } else {
+        // Off-top edges reserve nothing natively (extents only ever sit on
+        // top) — gradients off and gaps_out zero make the deco a no-op so
+        // the lua layouts' own place-box inset owns the strip space.
+        lua = 'hl.config({group={col={border_active="' + Model.toHlColor(g.borderActive)
+          + '",border_inactive="' + Model.toHlColor(g.borderInactive) + '"},groupbar={enabled=true'
+          + ',stacked=false,gaps_out=0,height=' + tabH
+          + ',indicator_height=0,indicator_gap=0,render_titles=false,gradients=false'
+          + ',col={active="rgba(00000000)",inactive="rgba(00000000)",locked_active="rgba(00000000)",locked_inactive="rgba(00000000)"}}}})'
+      }
+      root.groupLookApplied = true
+    } else {
+      if (!root.groupLookApplied) return
+      var s = root.groupLookSaved
+      if (!s) {
+        lua = 'hl.config({group={groupbar={enabled=true,render_titles=true,gradients=true,indicator_height=3,indicator_gap=5}}})'
+      } else {
+        lua = 'hl.config({group={groupbar={enabled=' + s["enabled"]
+          + ',stacked=' + s["stacked"]
+          + ',render_titles=' + s["render_titles"]
+          + ',gradients=' + s["gradients"]
+          + ',height=' + s["height"]
+          + ',indicator_height=' + s["indicator_height"]
+          + ',indicator_gap=' + s["indicator_gap"]
+          + ',gaps_out=' + s["gaps_out"]
+          + ',keep_upper_gap=' + s["keep_upper_gap"]
+          + ',col={active="' + s["col.active"] + '",inactive="' + s["col.inactive"]
+          + '",locked_active="' + s["col.locked_active"] + '",locked_inactive="' + s["col.locked_inactive"] + '"}}}})'
+      }
+      root.groupLookApplied = false
+    }
+    groupLookProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "eval", lua]
+    groupLookProc.running = false
+    groupLookProc.running = true
+  }
+
   function setCollapseSize(value) { saveConfig({ collapseSize: Model.normalizeCollapseSize(value) }) }
   function stepCollapseSize(direction) { saveConfig({ collapseSize: Model.stepCollapseSize(config.collapseSize, direction) }) }
   function setHoverDelay(value) { saveConfig({ hoverDelay: Model.normalizeHoverDelay(value) }) }
@@ -468,6 +594,7 @@ Item {
     root.resolveNode()
     root.installFlatLayout()
     root.syncBridges()
+    root.syncGroupLook()
     root.refreshWorkspaces()
   }
 
@@ -964,6 +1091,7 @@ Item {
       onStreamFinished: {
         if (!root || root.destroyed) return
         var list = Model.parseJson(text, [])
+        root.groupMonitors = Model.parseMonitors(text)
         for (var i = 0; i < list.length; i++) {
           var m = list[i]
           if (m && m.focused && m.activeWorkspace && (m.activeWorkspace.id || 0) > 0) {
@@ -972,6 +1100,85 @@ Item {
           }
         }
       }
+    }
+  }
+
+  Process {
+    id: groupClientsProc
+    command: [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "-j", "clients"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (!root || root.destroyed) return
+        root.groupClients = Model.parseJson(text, [])
+      }
+    }
+  }
+
+  Process {
+    id: groupLookProc
+  }
+
+  // Snapshots the user's groupbar options before the first suppression
+  // write so disabling the overlay restores them exactly. The gradient
+  // getoption hex prints ABGR (alpha first); the python flips it back to
+  // the rgba(rrggbbaa) form hl.config accepts.
+  Process {
+    id: groupLookProbeProc
+    command: ["/usr/bin/bash", "-c",
+      'python3 -c "import json,subprocess' +
+      ';o={}' +
+      ';ks=[\\\"enabled\\\",\\\"stacked\\\",\\\"render_titles\\\",\\\"gradients\\\",\\\"keep_upper_gap\\\"]' +
+      ';ki=[\\\"height\\\",\\\"indicator_height\\\",\\\"indicator_gap\\\",\\\"gaps_out\\\"]' +
+      ';kc=[\\\"col.active\\\",\\\"col.inactive\\\",\\\"col.locked_active\\\",\\\"col.locked_inactive\\\"]' +
+      ';g=lambda k:json.loads(subprocess.check_output([\\\"hyprctl\\\",\\\"getoption\\\",\\\"group:groupbar:\\\"+k,\\\"-j\\\"]))' +
+      ';o.update({k:g(k)[\\\"bool\\\"] for k in ks})' +
+      ';o.update({k:g(k)[\\\"int\\\"] for k in ki})' +
+      ';c=lambda d:(lambda h:\\\"rgba(\\\"+h[2:8]+h[0:2]+\\\")\\\")(d.get(\\\"gradient\\\",\\\"000000ff\\\").split()[0])' +
+      ';o.update({k:c(g(k)) for k in kc})' +
+      ';print(json.dumps(o))"']
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (!root || root.destroyed) return
+        var saved = Model.parseJson(text, null)
+        if (!saved) return
+        root.groupLookSaved = saved
+        root.syncGroupLook()
+      }
+    }
+  }
+
+  // The overlay model tracks window state — geometry, membership, titles —
+  // so it polls while enabled. Hyprland events restart a short debounce for
+  // immediate updates; the periodic tick covers anything the event stream
+  // misses (title changes emit no dedicated event).
+  Timer {
+    id: groupClientsTimer
+    interval: 500
+    repeat: true
+    running: root.ipcOwner && root.configLoaded && root.config.groups.enabled && !root.destroyed
+    onRunningChanged: if (running) groupClientsProc.running = true
+    onTriggered: groupClientsProc.running = true
+  }
+
+  Timer {
+    id: groupEventDebounce
+    interval: 120
+    repeat: false
+    onTriggered: {
+      if (root.ipcOwner && root.config.groups.enabled && !root.destroyed)
+        groupClientsProc.running = true
+      monitorsProc.running = true
+    }
+  }
+
+  Loader {
+    active: root.ipcOwner && root.configLoaded && !root.destroyed
+    source: "GroupBars.qml"
+    onLoaded: {
+      item.bars = Qt.binding(function() { return root.groupBarsList })
+      item.groups = Qt.binding(function() { return root.config.groups })
     }
   }
 
@@ -1461,6 +1668,22 @@ Item {
       if (root.lastHandledAddress) root.requestRefresh(root.lastHandledAddress)
       else snapshotProbe.running = true
       return "ok"
+    }
+  }
+
+  // Kept after the hover-event Connections above so the first onRawEvent in
+  // the file stays the hover handler the extraction-based tests read.
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (!event) return
+      if (event.name === "configreloaded") {
+        root.groupLookApplied = false
+        if (root.config && root.config.groups.enabled)
+          root.syncGroupLook()
+      }
+      if (!root.config.groups.enabled) return
+      groupEventDebounce.restart()
     }
   }
 }

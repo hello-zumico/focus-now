@@ -267,6 +267,13 @@ local function column_opts()
   opts_collapse = tonumber(head:match('"collapseSize"%s*:%s*(%d+)')) or 32
   opts_animate = head:match('"animate"%s*:%s*false') == nil
   opts_anim_speed = tonumber(head:match('"animateSpeed"%s*:%s*(%d+)')) or 0
+  local gblock = text:match('"groups"%s*:%s*(%b{})') or ""
+  opts_group = {
+    enabled = gblock:match('"enabled"%s*:%s*false') == nil,
+    position = gblock:match('"position"%s*:%s*"(%a+)"') or "top",
+    orientation = gblock:match('"orientation"%s*:%s*"vertical"') and "vertical" or "horizontal",
+    height = tonumber(gblock:match('"height"%s*:%s*(%d+)')) or 26,
+  }
   local block = text:match('"columns"%s*:%s*(%b{})')
   local out = {}
   if block then
@@ -327,12 +334,30 @@ local function ws_key(ctx)
   return nil
 end
 
--- A grouped window renders its group bar inside the placed cell, above the
--- client. The collapse floor is a client-side guarantee, so grouped leaves
--- reserve the bar height on top of the floor — a collapsed group otherwise
--- shows only floor-bar pixels of window (a solo group rendered at 4px once).
+-- A grouped window renders its group bar inside the placed cell. The
+-- collapse floor is a client-side guarantee, so grouped leaves reserve the
+-- bar thickness on top of the floor — a collapsed group otherwise shows
+-- only floor-bar pixels of window (a solo group rendered at 4px once).
+-- When the plugin's tab overlay is enabled its config decides the strip's
+-- edge (top/bottom/left/right) and thickness; without it the native
+-- groupbar only ever reserves on top via deco extents.
 grouped_addrs = {}
+local function group_bar_side()
+  local g = opts_group or {}
+  if g.enabled == false then return "top" end
+  local p = g.position
+  if p == "bottom" or p == "left" or p == "right" then return p end
+  return "top"
+end
 local function group_bar_overhead(members)
+  local g = opts_group or {}
+  if g.enabled ~= false then
+    -- Overlay strip thickness: one tabHeight-wide band, or one per member
+    -- in vertical (stacked-strip) mode — matching what the layout insets.
+    local h = tonumber(g.height) or 26
+    if g.orientation == "vertical" then return (members or 1) * h end
+    return h
+  end
   local h, gout, indh, indg, keep, stacked = 22, 0, 3, 5, true, false
   if hl and hl.get_config then
     local enabled = hl.get_config("group.groupbar.enabled")
@@ -519,6 +544,15 @@ local function register_flat(name, outer)
       local live = live_addrs(ctx)
       reconcile(ctx, st, opts, opts.open == stackOpenValue)
 
+      -- Geom rects emitted before a strip-side change no longer describe the
+      -- right client boxes (the inset moved edges) — drop them so the
+      -- member-place path rebuilds boxes until apply re-emits.
+      local barSideNow = group_bar_side()
+      if st.geomSide ~= barSideNow then
+        st.geomSide = barSideNow
+        st.geom = {}
+      end
+
       local cols = visible_cols(st, live)
       local n = #cols
       if n == 0 then return end
@@ -559,9 +593,24 @@ local function register_flat(name, outer)
           assigned = assigned + widths[i]
         end
       end
+      -- A grouped member's strip on the outer axis (left/right on columns,
+      -- top/bottom on rows) eats inside its slot's band — the slot floor
+      -- carries the thickest strip so the client keeps its minimum.
+      local barSide = group_bar_side()
+      local outerBar = 0
+      if (horizontal and (barSide == "left" or barSide == "right"))
+          or (not horizontal and (barSide == "top" or barSide == "bottom")) then
+        for a, members in pairs(grouped_addrs or {}) do
+          if live[a] then outerBar = math.max(outerBar, group_bar_overhead(members)) end
+        end
+      end
+      -- Whether the strip sits on the member-stack axis: columns members
+      -- stack vertically (top/bottom), rows members side by side (left/right).
+      local innerBarAxis = (horizontal and (barSide == "top" or barSide == "bottom"))
+        or (not horizontal and (barSide == "left" or barSide == "right"))
       -- Explicit sibling colW can overflow the span (stale state) and crush
       -- the focused slot to 1px — scale siblings so the focused keeps a floor.
-      local floorW = math.min(math.max(240, opts_collapse), avail)
+      local floorW = math.min(math.max(240, opts_collapse) + outerBar, avail)
       if assigned > avail - floorW and assigned > 0 then
         local scale = (avail - floorW) / assigned
         assigned = 0
@@ -616,7 +665,12 @@ local function register_flat(name, outer)
         for j, a in ipairs(vcol.members) do
           if j ~= bj then
             local h = st.h[a]
-            heights[j] = is_flex(h) and opts_collapse or h
+            -- A grouped member's strip on the stack axis reserves its
+            -- thickness inside the member's share (apply emits it in the
+            -- size; a flex member gets floor + strip).
+            local mbar = (innerBarAxis and grouped_addrs and grouped_addrs[a])
+              and group_bar_overhead(grouped_addrs[a]) or 0
+            heights[j] = (is_flex(h) and opts_collapse + mbar or h)
             vAssigned = vAssigned + heights[j]
           end
         end
@@ -643,13 +697,32 @@ local function register_flat(name, outer)
           local bottom = j == m and EDGE or SEAM
           local t = live[a]
           if t and not st.geom[a] then
-            -- A grouped member's bar draws inside its cell: reserve it on the
-            -- height axis or a collapsed member shows only floor-bar pixels.
+            -- A grouped member's strip lives inside its cell. Top keeps the
+            -- native deco extents reserving inside the placed box; every
+            -- other edge vacates by shrinking the box on that side (the
+            -- strip thickness is already in the member's share on the
+            -- stack axis, in the slot's band on the outer axis).
             local bar = (grouped_addrs and grouped_addrs[a]) and group_bar_overhead(grouped_addrs[a]) or 0
             if horizontal then
-              t:place({ x = mx, y = my, w = bw, h = math.max(1, ch + top + bottom + bar) })
+              if barSide == "bottom" then
+                t:place({ x = mx, y = my, w = bw, h = math.max(1, ch + top + bottom - bar) })
+              elseif barSide == "left" then
+                t:place({ x = mx + bar, y = my, w = math.max(1, bw - bar), h = math.max(1, ch + top + bottom) })
+              elseif barSide == "right" then
+                t:place({ x = mx, y = my, w = math.max(1, bw - bar), h = math.max(1, ch + top + bottom) })
+              else
+                t:place({ x = mx, y = my, w = bw, h = math.max(1, ch + top + bottom) })
+              end
             else
-              t:place({ x = mx, y = my, w = math.max(1, ch + top + bottom), h = bw + bar })
+              if barSide == "bottom" then
+                t:place({ x = mx, y = my, w = math.max(1, ch + top + bottom), h = math.max(1, bw - bar) })
+              elseif barSide == "left" then
+                t:place({ x = mx + bar, y = my, w = math.max(1, ch + top + bottom - bar), h = bw })
+              elseif barSide == "right" then
+                t:place({ x = mx, y = my, w = math.max(1, ch + top + bottom - bar), h = bw })
+              else
+                t:place({ x = mx, y = my, w = math.max(1, ch + top + bottom), h = bw + bar })
+              end
             end
           end
           if horizontal then
@@ -1062,8 +1135,18 @@ local function tree_minimum(n, area, edges)
     local left = border + (edges.left and 0 or (gaps.left or 0))
     local right = border + (edges.right and 0 or (gaps.right or 0))
     local top = border + (edges.top and 0 or (gaps.top or 0))
-    if grouped_addrs and grouped_addrs[n.leaf] then top = top + group_bar_overhead(grouped_addrs[n.leaf]) end
     local bottom = border + (edges.bottom and 0 or (gaps.bottom or 0))
+    if grouped_addrs and grouped_addrs[n.leaf] then
+      -- The strip's edge carries the reservation so the client keeps its
+      -- floor next to it: top via native extents, other edges via the
+      -- place-box inset in tree_place_client.
+      local bar = group_bar_overhead(grouped_addrs[n.leaf])
+      local side = group_bar_side()
+      if side == "bottom" then bottom = bottom + bar
+      elseif side == "left" then left = left + bar
+      elseif side == "right" then right = right + bar
+      else top = top + bar end
+    end
     return { w = collapse_floor() + left + right, h = collapse_floor() + top + bottom,
       left = left, right = right, top = top, bottom = bottom }
   end
@@ -1085,10 +1168,30 @@ end
 
 local function tree_place_client(t, r, box, area, a)
   local minimum = tree_minimum({ leaf = a }, area, {})
-  local w = math.min(box.w, math.max(minimum.w, r.w + minimum.left + minimum.right))
-  local h = math.min(box.h, math.max(minimum.h, r.h + minimum.top + minimum.bottom))
-  local x = math.max(box.x, math.min(r.x - minimum.left, box.x + box.w - w))
-  local y = math.max(box.y, math.min(r.y - minimum.top, box.y + box.h - h))
+  local left, right, top, bottom = minimum.left, minimum.right, minimum.top, minimum.bottom
+  if grouped_addrs and grouped_addrs[a] then
+    local side = group_bar_side()
+    if side ~= "top" then
+      -- Off-top strips live outside the place box: shrink the cell on the
+      -- strip edge so the client vacates it, and drop the bar from the
+      -- box's own edges (it stays in the minimum the solver accounted).
+      local bar = group_bar_overhead(grouped_addrs[a])
+      if side == "bottom" then
+        bottom = math.max(0, bottom - bar)
+        box = { x = box.x, y = box.y, w = box.w, h = math.max(1, box.h - bar) }
+      elseif side == "left" then
+        left = math.max(0, left - bar)
+        box = { x = box.x + bar, y = box.y, w = math.max(1, box.w - bar), h = box.h }
+      elseif side == "right" then
+        right = math.max(0, right - bar)
+        box = { x = box.x, y = box.y, w = math.max(1, box.w - bar), h = box.h }
+      end
+    end
+  end
+  local w = math.min(box.w, math.max(minimum.w, r.w + left + right))
+  local h = math.min(box.h, math.max(minimum.h, r.h + top + bottom))
+  local x = math.max(box.x, math.min(r.x - left, box.x + box.w - w))
+  local y = math.max(box.y, math.min(r.y - top, box.y + box.h - h))
   t:place({ x = x, y = y, w = w, h = h })
 end
 
@@ -1155,7 +1258,8 @@ local function tree_solve_render(st, n, req, box, live, geom, area)
           y = box.y + math.floor((box.h - ch) / 2),
           w = cw, h = ch,
         }, box, area, a)
-      elseif g then tree_place_client(t, g, box, area, a) else t:place(box) end
+      elseif g then tree_place_client(t, g, box, area, a)
+      else tree_place_client(t, box, box, area, a) end
     end
     return
   end
@@ -1247,7 +1351,8 @@ local function tree_render(st, n, box, live, geom, area, minimum)
           y = box.y + math.floor((box.h - ch) / 2),
           w = cw, h = ch,
         }, box, area, a)
-      elseif g then tree_place_client(t, g, box, area, a) else t:place(box) end
+      elseif g then tree_place_client(t, g, box, area, a)
+      else tree_place_client(t, box, box, area, a) end
     end
     return
   end

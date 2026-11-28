@@ -19,6 +19,17 @@ Panel {
   readonly property var cfg: service ? service.config : Model.normalizeConfig({})
   readonly property bool enabled: !!(service && service.config && service.config.enabled)
   property string activeTab: "expansion"
+  // The ColorRow the picker overlay is editing, or null when closed.
+  property var pickerRow: null
+  function openColorPicker(row) { pickerRow = row }
+  function commitPicker(value) {
+    var v = Model.normalizeColor(value, "")
+    if (v && pickerRow) {
+      pickerRow.committed(v)
+      if (root.service) root.service.recordColorHistory(v)
+    }
+    pickerRow = null
+  }
   // Workspaces tab: which workspace's settings block is showing. Picked via
   // the chips; falls back to the first row when the name isn't in the model.
   property string activeWs: "1"
@@ -161,6 +172,7 @@ Panel {
           options: [
             { value: "expansion", label: strings.t("tab.expansion") },
             { value: "behavior", label: strings.t("section.behavior") },
+            { value: "groups", label: strings.t("tab.groups") },
             { value: "workspaces", label: strings.t("tab.workspaces") }
           ]
           value: root.activeTab
@@ -287,6 +299,115 @@ Panel {
         }
 
         Column {
+          visible: root.activeTab === "groups"
+          width: parent.width
+          spacing: Style.space(10)
+
+          ToggleRow {
+            label: strings.t("group.enable")
+            hint: strings.t("group.enable.hint")
+            checked: root.cfg.groups.enabled
+            onSwitched: if (root.service) root.service.setGroupsEnabled(!root.cfg.groups.enabled)
+          }
+
+          Column {
+            visible: root.cfg.groups.enabled
+            width: parent.width
+            spacing: Style.space(10)
+
+            PanelSectionHeader {
+              text: strings.t("group.orientation")
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+            }
+
+            ButtonGroup {
+              anchors.horizontalCenter: parent.horizontalCenter
+              foreground: root.bar.foreground
+              options: [
+                { value: "horizontal", label: strings.t("group.horizontal") },
+                { value: "vertical", label: strings.t("group.vertical") }
+              ]
+              value: root.cfg.groups.orientation
+              onChanged: function(v) { if (root.service) root.service.setGroupsOrientation(v) }
+            }
+
+            PanelSectionHeader {
+              text: strings.t("group.position")
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+            }
+
+            Dropdown {
+              width: parent.width
+              options: [
+                { value: "top", label: strings.t("group.position.top") },
+                { value: "bottom", label: strings.t("group.position.bottom") },
+                { value: "left", label: strings.t("group.position.left") },
+                { value: "right", label: strings.t("group.position.right") }
+              ]
+              value: root.cfg.groups.position
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              onChanged: function(v) { if (root.service) root.service.setGroupsPosition(v) }
+            }
+
+            StepperRow {
+              label: strings.t("group.height")
+              hint: strings.t("group.height.hint")
+              value: root.cfg.groups.height + " px"
+              onDecrease: if (root.service) root.service.stepGroupsHeight(-1)
+              onIncrease: if (root.service) root.service.stepGroupsHeight(1)
+            }
+
+            PanelSectionHeader {
+              text: strings.t("group.tabColors")
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+            }
+
+            ColorRow {
+              label: strings.t("group.activeText")
+              colorValue: root.cfg.groups.activeText
+              onCommitted: function(v) { if (root.service) root.service.setGroupsColor("activeText", v) }
+            }
+            ColorRow {
+              label: strings.t("group.activeBackground")
+              colorValue: root.cfg.groups.activeBackground
+              onCommitted: function(v) { if (root.service) root.service.setGroupsColor("activeBackground", v) }
+            }
+            ColorRow {
+              label: strings.t("group.inactiveText")
+              colorValue: root.cfg.groups.inactiveText
+              onCommitted: function(v) { if (root.service) root.service.setGroupsColor("inactiveText", v) }
+            }
+            ColorRow {
+              label: strings.t("group.inactiveBackground")
+              colorValue: root.cfg.groups.inactiveBackground
+              onCommitted: function(v) { if (root.service) root.service.setGroupsColor("inactiveBackground", v) }
+            }
+
+            PanelSectionHeader {
+              text: strings.t("group.borderColors")
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+            }
+
+            ColorRow {
+              label: strings.t("group.borderActive")
+              hint: strings.t("group.borderActive.hint")
+              colorValue: root.cfg.groups.borderActive
+              onCommitted: function(v) { if (root.service) root.service.setGroupsColor("borderActive", v) }
+            }
+            ColorRow {
+              label: strings.t("group.borderInactive")
+              colorValue: root.cfg.groups.borderInactive
+              onCommitted: function(v) { if (root.service) root.service.setGroupsColor("borderInactive", v) }
+            }
+          }
+        }
+
+        Column {
           visible: root.activeTab === "workspaces"
           width: parent.width
           spacing: Style.space(10)
@@ -366,6 +487,138 @@ Panel {
           }
         }
       }
+  // Shared color-picker overlay: a ColorRow's swatch opens it. Palette and
+  // saved-slot clicks commit and close; the value field at the top right
+  // accepts a hex literal too. Saved slots show the ten most recently
+  // committed colors (config.colorHistory).
+  Rectangle {
+    id: pickerBackdrop
+    anchors.fill: parent
+    visible: root.pickerRow !== null
+    z: 100
+    color: Qt.rgba(0, 0, 0, 0.45)
+
+    MouseArea { anchors.fill: parent; onClicked: root.pickerRow = null }
+
+    Rectangle {
+      id: pickerCard
+      anchors.centerIn: parent
+      width: Math.min(parent.width - Style.space(20), Style.space(360))
+      height: pickerCol.implicitHeight + Style.space(20)
+      radius: Style.cornerRadius
+      color: Commons.Color.popups.background
+      border.width: Style.normalBorderWidth
+      border.color: Commons.Color.popups.border
+
+      // Swallow clicks so they don't fall through to the backdrop close.
+      MouseArea { anchors.fill: parent }
+
+      Column {
+        id: pickerCol
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: Style.space(10)
+        spacing: Style.space(8)
+
+        Item {
+          width: parent.width
+          height: Math.max(pickerTitle.implicitHeight, pickerField.implicitHeight)
+
+          PlainText {
+            id: pickerTitle
+            anchors.left: parent.left
+            anchors.right: pickerField.left
+            anchors.rightMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.pickerRow ? root.pickerRow.label : ""
+            elide: Text.ElideRight
+          }
+
+          TextField {
+            id: pickerField
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: Style.space(110)
+            color: root.bar.foreground
+            text: root.pickerRow ? root.pickerRow.colorValue : ""
+            onAccepted: root.commitPicker(text)
+            Binding on text {
+              value: root.pickerRow ? root.pickerRow.colorValue : ""
+              when: !pickerField.activeFocus
+            }
+          }
+        }
+
+        Grid {
+          id: paletteGrid
+          columns: 6
+          spacing: Style.space(4)
+          width: parent.width
+
+          Repeater {
+            model: [
+              "#f5c211", "#e5a50a", "#f57c00", "#d35400", "#c01c28", "#e01b24",
+              "#f66151", "#ff7800", "#33d17a", "#26a269", "#2ec27e", "#57e389",
+              "#3584e4", "#1c71d8", "#3aa0ff", "#62a0ea", "#9141ac", "#c061cb",
+              "#ffffff", "#deddda", "#9a9996", "#77767b", "#000000", "#00000055"
+            ]
+
+            delegate: Rectangle {
+              required property string modelData
+              width: (paletteGrid.width - (paletteGrid.columns - 1) * paletteGrid.spacing) / paletteGrid.columns
+              height: width
+              radius: Style.cornerRadius
+              color: modelData
+              border.width: 1
+              border.color: paletteSwatch.containsMouse ? root.bar.foreground : Qt.rgba(1, 1, 1, 0.15)
+
+              MouseArea {
+                id: paletteSwatch
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.commitPicker(modelData)
+              }
+            }
+          }
+        }
+
+        Row {
+          id: savedRow
+          spacing: Style.space(4)
+          width: parent.width
+
+          Repeater {
+            model: 10
+
+            delegate: Rectangle {
+              required property int index
+              readonly property string savedColor:
+                (root.cfg.colorHistory && root.cfg.colorHistory[index]) || ""
+              width: (savedRow.width - 9 * savedRow.spacing) / 10
+              height: width
+              radius: Style.cornerRadius
+              color: savedColor !== "" ? savedColor : Qt.rgba(1, 1, 1, 0.06)
+              border.width: 1
+              border.color: savedColor !== ""
+                ? (savedHover.containsMouse ? root.bar.foreground : Qt.rgba(1, 1, 1, 0.15))
+                : Qt.rgba(1, 1, 1, 0.08)
+
+              MouseArea {
+                id: savedHover
+                anchors.fill: parent
+                hoverEnabled: savedColor !== ""
+                enabled: savedColor !== ""
+                cursorShape: Qt.PointingHandCursor
+                onClicked: if (savedColor !== "") root.commitPicker(savedColor)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
     }
   }
 
@@ -546,4 +799,52 @@ Panel {
       onClicked: stepper.decrease()
     }
   }
+
+  // A labeled hex-color field ("#rrggbb" or "#aarrggbb") with a live swatch.
+  // Tapping the swatch opens the shared picker overlay (palette + saved
+  // slots + value field) instead of an inline text field.
+  component ColorRow: Item {
+    id: colorRow
+    property string label: ""
+    property string hint: ""
+    property string colorValue: "#ffffff"
+    signal committed(string value)
+
+    width: parent ? parent.width : 0
+    implicitHeight: Math.max(labels.implicitHeight, swatch.implicitHeight)
+
+    Column {
+      id: labels
+      anchors.left: parent.left
+      anchors.right: swatch.left
+      anchors.rightMargin: Style.space(10)
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: Style.space(2)
+
+      PlainText { width: parent.width; text: colorRow.label; elide: Text.ElideRight }
+      Label { width: parent.width; text: colorRow.hint; wrapMode: Text.WordWrap; visible: colorRow.hint !== "" }
+    }
+
+    Rectangle {
+      id: swatch
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      width: Style.space(26)
+      height: width
+      radius: Style.cornerRadius
+      color: Model.normalizeColor(colorRow.colorValue, "#00000000")
+      border.width: 1
+      border.color: swatchHover.containsMouse ? root.bar.foreground : Qt.darker(root.bar.foreground, 1.6)
+      opacity: 0.9
+
+      MouseArea {
+        id: swatchHover
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.openColorPicker(colorRow)
+      }
+    }
+  }
+
 }

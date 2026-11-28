@@ -2044,22 +2044,56 @@ function applyLuaColumns(initialClients, layout) {
   }
 
   const collapse = Math.max(1, options.collapseSize)
-  // A grouped window draws its group bar inside its cell, above the client —
-  // reserve it on the height axis or a collapsed group shows only
-  // collapseSize-bar pixels of window. A stacked groupbar draws one title
-  // strip per member.
+  // A grouped window's strip lives inside its cell. With the plugin's tab
+  // overlay enabled the config decides the strip's edge and thickness;
+  // otherwise the native groupbar only ever reserves on top via deco
+  // extents. The strip's axis decides whether it reserves inside the
+  // member's stack share (memberBar) or the slot's band (slotBar); the
+  // emitted client rect shrinks on the strip's side — top needs no inset
+  // since the native extents vacate it inside the box.
+  const groupsCfg = (() => {
+    try {
+      const cfg = JSON.parse(fs.readFileSync(
+        (process.env.HOME || "") + "/.config/omarchy/focus-now.json", "utf8"))
+      const g = cfg && typeof cfg.groups === "object" && cfg.groups || {}
+      const side = ["top", "bottom", "left", "right"].includes(g.position) ? g.position : "top"
+      return {
+        side: side,
+        height: Math.max(16, Math.min(48, Math.round(Number(g.height) || 26))),
+        vertical: g.orientation === "vertical",
+        overlay: g.enabled !== false
+      }
+    } catch (_) {
+      return { side: "top", height: 26, vertical: false, overlay: true }
+    }
+  })()
+  const gbSide = groupsCfg.side
+  const barAxis = (gbSide === "left" || gbSide === "right") ? "x" : "y"
   const gb = k => Model.parseJson(call(["getoption", "group:groupbar:" + k, "-j"]), {}) || {}
-  const gbOn = gb("enabled").bool !== false, gbStacked = gb("stacked").bool === true
-  // Deco extents per Hyprland's groupbar: one strip of
-  // gaps_out+indicator_height+indicator_gap+height per member when stacked,
-  // one strip total when tabbed, plus a kept upper gap.
-  const gbUnit = (gb("gaps_out").int || 0) + (gb("indicator_height").int || 3)
-    + (gb("indicator_gap").int || 5) + (gb("height").int || 22)
-  const gbUpper = gb("keep_upper_gap").bool === false ? 0 : (gb("gaps_out").int || 0)
-  const groupBar = w => !gbOn || !w.grouped ? 0
-    : gbStacked ? (w.groupSize || 1) * gbUnit + gbUpper : gbUnit + gbUpper
-  const slotBar = s => outer === "y" ? s.windows.reduce((m, w) => Math.max(m, groupBar(w)), 0) : 0
-  const memberBar = w => inner === "y" ? groupBar(w) : 0
+  let gbExtents = null
+  const groupBar = w => {
+    if (!w.grouped) return 0
+    if (groupsCfg.overlay)
+      return groupsCfg.vertical ? (w.groupSize || 1) * groupsCfg.height : groupsCfg.height
+    if (gbExtents === null) {
+      // Deco extents per Hyprland's groupbar: one strip of
+      // gaps_out+indicator_height+indicator_gap+height per member when
+      // stacked, one strip total when tabbed, plus a kept upper gap.
+      const unit = gb("enabled").bool === false ? 0
+        : (gb("gaps_out").int || 0) + (gb("indicator_height").int || 3)
+          + (gb("indicator_gap").int || 5) + (gb("height").int || 22)
+      gbExtents = {
+        unit: unit,
+        upper: gb("keep_upper_gap").bool === false ? 0 : (gb("gaps_out").int || 0),
+        stacked: gb("stacked").bool === true
+      }
+    }
+    return gbExtents.stacked ? (w.groupSize || 1) * gbExtents.unit + gbExtents.upper
+      : gbExtents.unit + gbExtents.upper
+  }
+  const slotBar = s => outer === barAxis
+    ? s.windows.reduce((m, w) => Math.max(m, groupBar(w)), 0) : 0
+  const memberBar = w => inner === barAxis ? groupBar(w) : 0
   const rects = {}
   const n = slots.length
   const oStart = outer === "x" ? area.x : area.y
@@ -2113,6 +2147,14 @@ function applyLuaColumns(initialClients, layout) {
       const r = {}
       if (outer === "x") { r.x = pos; r.w = share } else { r.y = pos; r.h = share }
       if (inner === "x") { r.x = icursor + ibefore; r.w = size } else { r.y = icursor + ibefore; r.h = size }
+      // Off-top strips vacate inside the member's band — top needs no
+      // inset since the native extents already reserve inside the box.
+      if (w.grouped && gbSide !== "top") {
+        const inset = groupBar(w)
+        if (gbSide === "bottom") r.h = Math.max(1, r.h - inset)
+        else if (gbSide === "left") { r.x += inset; r.w = Math.max(1, r.w - inset) }
+        else if (gbSide === "right") r.w = Math.max(1, r.w - inset)
+      }
       rects[w.address] = r
       icursor += ibefore + size + iafter
     }

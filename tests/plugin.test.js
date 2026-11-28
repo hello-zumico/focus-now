@@ -226,11 +226,23 @@ for _, a in ipairs({"a","b","c","d"}) do assert(placed[a]) end
 -- client floor — a collapsed group must never show only floor-bar pixels.
 grouped_addrs = {a = true}
 group_bar_overhead = group_bar_overhead or function() return 30 end
+group_bar_side = group_bar_side or function() return "top" end
 local gm = tree_minimum({leaf="a"},area,{})
 assert(gm.top >= 30, "grouped leaf top missing group bar: "..tostring(gm.top))
 assert(gm.h >= opts_collapse + 30, "grouped leaf minH missing group bar: "..tostring(gm.h))
 local um = tree_minimum({leaf="b"},area,{})
 assert(um.top < 30, "ungrouped leaf picked up group bar: "..tostring(um.top))
+-- Off-top positions carry the strip on their own edge (and axis).
+group_bar_side = function() return "bottom" end
+local bm = tree_minimum({leaf="a"},area,{})
+assert(bm.bottom >= 30, "bottom strip missing from leaf bottom: "..tostring(bm.bottom))
+group_bar_side = function() return "left" end
+local lm = tree_minimum({leaf="a"},area,{})
+assert(lm.left >= 30 and lm.w >= opts_collapse + 30, "left strip missing from leaf left")
+group_bar_side = function() return "right" end
+local rm = tree_minimum({leaf="a"},area,{})
+assert(rm.right >= 30 and rm.w >= opts_collapse + 30, "right strip missing from leaf right")
+group_bar_side = function() return "top" end
 grouped_addrs = nil
 ` })
   assert.equal(result.status, 0, result.stderr || result.error?.message)

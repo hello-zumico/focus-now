@@ -128,6 +128,131 @@ function normalizeColumns(source) {
   return result
 }
 
+// Group-tab overlay options. Colors are stored as QML hex ("#rrggbb" or
+// "#aarrggbb"); border colors are converted to Hyprland's rgb()/rgba()
+// forms by toHlColor when the service writes the group border options.
+function normalizeColor(value, fallback) {
+  var s = String(value || "").trim()
+  var m = /^#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$/.exec(s)
+    || /^rgba?\(([0-9a-fA-F]{6})([0-9a-fA-F]{2})?\)$/.exec(s)
+  if (m) return "#" + m[1].toLowerCase() + (m[2] ? m[2].toLowerCase() : "")
+  return fallback
+}
+
+function toHlColor(value) {
+  var s = normalizeColor(value, "")
+  if (!s) return String(value || "")
+  return s.length === 9 ? "rgba(" + s.slice(1) + ")" : "rgb(" + s.slice(1) + ")"
+}
+
+function normalizeGroups(source) {
+  var src = source && typeof source === "object" && !Array.isArray(source) ? source : {}
+  var height = Math.round(numberOr(src.height, 26))
+  var position = ["top", "bottom", "left", "right"].indexOf(src.position) >= 0 ? src.position : "top"
+  return {
+    enabled: src.enabled !== false,
+    position: position,
+    orientation: src.orientation === "vertical" ? "vertical" : "horizontal",
+    height: Math.max(16, Math.min(48, height)),
+    borderActive: normalizeColor(src.borderActive, "#f5c211"),
+    borderInactive: normalizeColor(src.borderInactive, "#8a6d00"),
+    activeText: normalizeColor(src.activeText, "#ffffffff"),
+    activeBackground: normalizeColor(src.activeBackground, "#3aa0ff66"),
+    inactiveText: normalizeColor(src.inactiveText, "#ffffffff"),
+    inactiveBackground: normalizeColor(src.inactiveBackground, "#00000055")
+  }
+}
+
+// The color picker's saved slots: at most 10 normalized colors, first-seen
+// order wins on duplicates.
+function normalizeColorHistory(source) {
+  var out = []
+  if (!Array.isArray(source)) return out
+  for (var i = 0; i < source.length && out.length < 10; i++) {
+    var c = normalizeColor(source[i], "")
+    if (c && out.indexOf(c) < 0) out.push(c)
+  }
+  return out
+}
+
+// Model for the group-tab overlay: one strip per group on a workspace that
+// is visible on a monitor (its active or special workspace). Members keep
+// the group's own address order (the tab order the native groupbar uses);
+// the member Hyprland reports as visible is the active tab. Coordinates are
+// monitor-local so a screen-anchored surface can draw them unchanged.
+// `position` is the strip edge (top/bottom/left/right) and `layoutByWs` maps
+// workspace names to their live layout: lua layouts inset the client so the
+// strip has real space (`outside`); elsewhere only top is reserved (the
+// native groupbar extents) and other sides fall back to drawing inside the
+// client edge.
+function groupBars(clients, monitors, position, layoutByWs) {
+  var bars = []
+  if (!Array.isArray(clients) || !monitors || typeof monitors !== "object") return bars
+  var metas = {}
+  var wsOf = {}
+  for (var i = 0; i < clients.length; i++) {
+    var meta = windowMeta(clients[i])
+    if (meta && meta.address) {
+      metas[meta.address] = meta
+      wsOf[meta.address] = String(meta.workspaceId)
+    }
+  }
+  var visible = {}
+  for (var id in monitors) {
+    var mon = monitors[id]
+    if (mon && mon.activeWorkspace) visible[mon.activeWorkspace] = true
+    if (mon && mon.specialWorkspace) visible[mon.specialWorkspace] = true
+  }
+  var groups = {}
+  for (var addr in metas) {
+    var w = metas[addr]
+    if (!w.groupedAddrs.length || !w.mapped) continue
+    if (!visible[wsOf[addr]]) continue
+    var key = w.groupedAddrs.slice().sort().join("|")
+    var g = groups[key]
+    if (!g) g = groups[key] = { key: key, addrs: w.groupedAddrs.slice(), metas: {}, current: null }
+    g.metas[addr] = w
+    if (w.visible) g.current = w
+  }
+  for (var k in groups) {
+    var grp = groups[k]
+    var owner = grp.current
+    if (!owner) {
+      for (var a in grp.metas) { owner = grp.metas[a]; break }
+    }
+    if (!owner) continue
+    var mon = monitorForWindow(owner, monitors)
+    var members = []
+    for (i = 0; i < grp.addrs.length; i++) {
+      var m = grp.metas[grp.addrs[i]]
+      if (!m) continue
+      members.push({
+        address: m.address,
+        title: m.title,
+        klass: m.cls,
+        active: grp.current ? m.address === grp.current.address : i === 0
+      })
+    }
+    if (!members.length) continue
+    var wsName = wsOf[owner.address]
+    var layout = layoutByWs && layoutByWs[wsName] ? String(layoutByWs[wsName]) : ""
+    var outside = position === "top" || String(layout).indexOf("lua:") === 0
+    bars.push({
+      key: k,
+      ws: wsName,
+      monitorId: owner.monitor,
+      monitorName: mon ? mon.name : "",
+      outside: outside,
+      x: owner.x - (mon ? mon.x : 0),
+      y: owner.y - (mon ? mon.y : 0),
+      w: owner.w,
+      h: owner.h,
+      members: members
+    })
+  }
+  return bars
+}
+
 function normalizeConfig(raw) {
   var source = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}
   var expandMode = EXPAND_MODES.indexOf(source.expandMode) >= 0 ? source.expandMode : "near"
@@ -139,6 +264,8 @@ function normalizeConfig(raw) {
     heightMultiplier: nearestMultiplier(source.heightMultiplier, 0.85),
     collapseSize: normalizeCollapseSize(source.collapseSize),
     columns: normalizeColumns(source.columns),
+    groups: normalizeGroups(source.groups),
+    colorHistory: normalizeColorHistory(source.colorHistory),
     hoverDelay: normalizeHoverDelay(source.hoverDelay),
     fullscreenDelay: normalizeFullscreenDelay(source.fullscreenDelay),
     includeFloating: !!source.includeFloating,
@@ -187,6 +314,10 @@ function windowMeta(client) {
     // because a stacked groupbar draws one strip per member.
     grouped: Array.isArray(client.grouped) ? client.grouped.length > 0 : !!client.grouped,
     groupSize: Array.isArray(client.grouped) ? client.grouped.length : (client.grouped ? 1 : 0),
+    groupedAddrs: Array.isArray(client.grouped) ? client.grouped.map(String) : [],
+    // Hyprland reports group members other than the current one as
+    // !visible — the overlay uses it to mark the active tab.
+    visible: client.visible !== false,
     monitor: numberOr(client.monitor, -1),
     tags: Array.isArray(client.tags) ? client.tags.map(String) : []
   }
@@ -226,6 +357,11 @@ function monitorMeta(monitor) {
   return {
     id: numberOr(monitor.id, -1),
     focused: !!monitor.focused,
+    name: String(monitor.name || ""),
+    x: numberOr(monitor.x, 0),
+    y: numberOr(monitor.y, 0),
+    activeWorkspace: String(monitor.activeWorkspace && monitor.activeWorkspace.name || ""),
+    specialWorkspace: String(monitor.specialWorkspace && monitor.specialWorkspace.name || ""),
     wa: {
       x: numberOr(monitor.x, 0) + inset.x1,
       y: numberOr(monitor.y, 0) + inset.y1,
@@ -867,6 +1003,11 @@ if (typeof module !== "undefined") {
     normalizeCollapseSize: normalizeCollapseSize,
     stepCollapseSize: stepCollapseSize,
     normalizeColumns: normalizeColumns,
+    normalizeGroups: normalizeGroups,
+    normalizeColorHistory: normalizeColorHistory,
+    normalizeColor: normalizeColor,
+    toHlColor: toHlColor,
+    groupBars: groupBars,
     normalizeConfig: normalizeConfig,
     windowMeta: windowMeta,
     parseClients: parseClients,

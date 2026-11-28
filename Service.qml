@@ -329,7 +329,21 @@ Item {
       var real = eq2 < 0 ? rest : rest.slice(0, eq2)
       var fileMode = eq2 >= 0 ? rest.slice(eq2 + 1) : ""
       var entry = configured[name]
-      if (!entry || !entry.enabled || !real || real === "missing" || real === "nil") continue
+      if (!entry || !real || real === "missing" || real === "nil") continue
+      // A disabled preset that is still on a lua provider has a stale
+      // workspace rule the release eval did not retract (rules persist until
+      // overwritten, and a later reload can resurrect the claim). Release it
+      // — otherwise the workspace sits on a dormant layout: no expansion, no
+      // reassert, nothing owns it.
+      if (!entry.enabled) {
+        if (String(real).indexOf("lua:") !== 0) continue
+        if (Date.now() - (reasserted[name] || 0) <= 30000) continue
+        reasserted[name] = Date.now()
+        changed = true
+        root.log("workspace " + name + " on " + real + " with preset off; releasing")
+        workspaceRuleEval(name, "release")
+        continue
+      }
       var base = entry.base === "scrolling" || entry.base === "floating" ? entry.base : "dwindle"
       var mode = entry.mode === "columns" || entry.mode === "rows" ? entry.mode
                : (entry.mode === "mix" || entry.mode === "off") ? "mix" : "columns"
@@ -986,7 +1000,11 @@ Item {
         var configured = (rawConfig && rawConfig.columns) || {}
         var wanted = []
         for (var wname in configured) {
-          if (configured[wname] && configured[wname].enabled) wanted.push(String(wname))
+          // Disabled entries are probed too: a released workspace keeps its
+          // hl.workspace_rule, and a rule naming a lua provider leaves the
+          // workspace on a dormant layout with no expansion and no reassert
+          // path — the probe is what releases it back to the omarchy layer.
+          if (configured[wname]) wanted.push(String(wname))
         }
         if (wanted.length && !layoutProbeProc.running) {
           layoutProbeProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "eval",

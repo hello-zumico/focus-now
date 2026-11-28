@@ -63,6 +63,28 @@ test("a file toggle under a flat overlay is a base override, not a stranded mode
   assert.ok(!calls.some(c => c[0] === "rule"), "scrolling cannot be re-asserted")
 })
 
+test("a disabled preset stuck on a lua provider gets released", () => {
+  const source = read("Service.qml")
+  const signature = "  function reconcileLayouts(text) {"
+  const start = source.indexOf(signature) + signature.length
+  const end = source.indexOf("\n  }\n", start)
+  const calls = []
+  const root = {
+    rawConfig: { columns: {
+      "1": { enabled: false, open: "horizontal", base: "dwindle", mode: "mix" },
+      "2": { enabled: false, open: "horizontal", base: "dwindle", mode: "mix" }
+    } },
+    ruleReassertedAt: {},
+    log: () => {},
+    saveConfig: cfg => calls.push(["save", cfg]),
+    workspaceRuleEval: (name, desired) => calls.push(["rule", name, desired])
+  }
+  const fn = new Function("text", "root", "rawConfig", "saveConfig", "workspaceRuleEval", source.slice(start, end))
+  // ws1 stale on lua:tree, ws2 already released onto plain dwindle.
+  fn("error: [string]:1: 1=lua:tree=;2=dwindle=", root, root.rawConfig, cfg => root.saveConfig(cfg), (n, d) => calls.push(["rule", n, d]))
+  assert.deepEqual(calls.filter(c => c[0] === "rule"), [["rule", "1", "release"]])
+})
+
 test("enabled tree expansion does not depend on a transient sizes overlay", () => {
   const source = read("columns.lua")
   const start = source.indexOf('hl.layout.register("tree"')

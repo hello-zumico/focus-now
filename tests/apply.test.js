@@ -340,7 +340,7 @@ test("a stale focused address exits without compositor side effects", t => {
 })
 
 test("a pop-tagged restored window is skipped until the wrapper finishes", t => {
-  const restoring = win("restoring", 0, 40, 500, 760, { tags: ["pop"] })
+  const restoring = win("restoring", 0, 40, 500, 760, { tags: ["pop"], floating: true })
   const sibling = win("sibling", 500, 40, 500, 760)
   const fx = fixture(t, workspaceState([restoring, sibling], { activewindow: restoring }))
   const result = runApply(fx, applyArgs(fx, "restoring", "", "", "near", true))

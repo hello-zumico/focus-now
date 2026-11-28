@@ -128,20 +128,22 @@ test("workspace windows exclude unrelated and unmanaged clients", () => {
   const otherMonitor = win("other-monitor", 0, 40, 500, 760, { monitor: 1 })
   const floating = win("float", 0, 40, 500, 760, { floating: true })
   const popped = win("popped", 0, 40, 500, 760, { floating: true, tags: ["pop"] })
-  const restoring = win("restoring", 500, 40, 500, 760, { tags: ["pop"] })
+  // A tiled pop tag is stale (the restore untag already ran or never will):
+  // the window stays actionable so a leftover tag cannot hide it forever.
+  const stalePop = win("stalepop", 500, 40, 500, 760, { tags: ["pop"] })
   const pinned = win("pinned", 0, 40, 500, 760, { pinned: true })
   const unmapped = win("unmapped", 0, 40, 500, 760, { mapped: false })
   const zero = win("zero", 0, 40, 0, 760)
-  const clients = clientMap(focused, same, otherWorkspace, otherMonitor, floating, popped, restoring, pinned, unmapped, zero)
+  const clients = clientMap(focused, same, otherWorkspace, otherMonitor, floating, popped, stalePop, pinned, unmapped, zero)
   assert.equal(M.isActionable(clients.popped, true), false)
-  assert.equal(M.isActionable(clients.restoring, true), false)
+  assert.equal(M.isActionable(clients.stalepop, true), true)
   assert.deepEqual(
     M.workspaceWindows(clients, clients.focused, false).map(w => w.address).sort(),
-    ["focused", "same"]
+    ["focused", "same", "stalepop"]
   )
   assert.deepEqual(
     M.workspaceWindows(clients, clients.focused, true).map(w => w.address).sort(),
-    ["float", "focused", "same"]
+    ["float", "focused", "same", "stalepop"]
   )
 })
 

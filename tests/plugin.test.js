@@ -222,6 +222,16 @@ tree_grid_render({tree=tree,rects={},pseudo={}},live,{},area,focused)
 area.w, area.h = 300, 250
 tree_grid_render({tree=tree,rects={},pseudo={}},live,{},area,focused)
 for _, a in ipairs({"a","b","c","d"}) do assert(placed[a]) end
+-- Grouped leaf heads reserve the group bar inside their cell on top of the
+-- client floor — a collapsed group must never show only floor-bar pixels.
+grouped_addrs = {a = true}
+group_bar_overhead = group_bar_overhead or function() return 30 end
+local gm = tree_minimum({leaf="a"},area,{})
+assert(gm.top >= 30, "grouped leaf top missing group bar: "..tostring(gm.top))
+assert(gm.h >= opts_collapse + 30, "grouped leaf minH missing group bar: "..tostring(gm.h))
+local um = tree_minimum({leaf="b"},area,{})
+assert(um.top < 30, "ungrouped leaf picked up group bar: "..tostring(um.top))
+grouped_addrs = nil
 ` })
   assert.equal(result.status, 0, result.stderr || result.error?.message)
 })

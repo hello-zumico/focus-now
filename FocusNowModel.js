@@ -182,6 +182,9 @@ function windowMeta(client) {
     fullscreen: internalFullscreen > 0,
     pinned: !!client.pinned,
     mapped: client.mapped !== false,
+    // Grouped windows draw a group bar inside their cell, above the client —
+    // the layouts reserve it on top of the collapse floor.
+    grouped: Array.isArray(client.grouped) ? client.grouped.length > 0 : !!client.grouped,
     monitor: numberOr(client.monitor, -1),
     tags: Array.isArray(client.tags) ? client.tags.map(String) : []
   }

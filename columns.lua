@@ -327,12 +327,28 @@ local function ws_key(ctx)
   return nil
 end
 
+-- A grouped window renders its group bar inside the placed cell, above the
+-- client. The collapse floor is a client-side guarantee, so grouped leaves
+-- reserve the bar height on top of the floor — a collapsed group otherwise
+-- shows only floor-bar pixels of window (a solo group rendered at 4px once).
+grouped_addrs = {}
+local function group_bar_overhead()
+  local h, g = 22, 5
+  if hl and hl.get_config then
+    h = tonumber(hl.get_config("group.groupbar.height")) or h
+    g = tonumber(hl.get_config("group.groupbar.gaps_in")) or g
+  end
+  return h + g + 2
+end
+
 local function live_addrs(ctx)
   local map, order = {}, {}
   for _, t in ipairs(ctx.targets) do
     local w = t.window
     if w and w.address then
       map[w.address] = t
+      grouped_addrs = grouped_addrs or {}
+      grouped_addrs[w.address] = (w.group ~= nil) or nil
       order[#order + 1] = w.address
     end
   end
@@ -611,10 +627,13 @@ local function register_flat(name, outer)
           local bottom = j == m and EDGE or SEAM
           local t = live[a]
           if t and not st.geom[a] then
+            -- A grouped member's bar draws inside its cell: reserve it on the
+            -- height axis or a collapsed member shows only floor-bar pixels.
+            local bar = (grouped_addrs and grouped_addrs[a]) and group_bar_overhead() or 0
             if horizontal then
-              t:place({ x = mx, y = my, w = bw, h = math.max(1, ch + top + bottom) })
+              t:place({ x = mx, y = my, w = bw, h = math.max(1, ch + top + bottom + bar) })
             else
-              t:place({ x = mx, y = my, w = math.max(1, ch + top + bottom), h = bw })
+              t:place({ x = mx, y = my, w = math.max(1, ch + top + bottom), h = bw + bar })
             end
           end
           if horizontal then
@@ -1027,6 +1046,7 @@ local function tree_minimum(n, area, edges)
     local left = border + (edges.left and 0 or (gaps.left or 0))
     local right = border + (edges.right and 0 or (gaps.right or 0))
     local top = border + (edges.top and 0 or (gaps.top or 0))
+    if grouped_addrs and grouped_addrs[n.leaf] then top = top + group_bar_overhead() end
     local bottom = border + (edges.bottom and 0 or (gaps.bottom or 0))
     return { w = collapse_floor() + left + right, h = collapse_floor() + top + bottom,
       left = left, right = right, top = top, bottom = bottom }
@@ -1047,8 +1067,8 @@ local function tree_minimum(n, area, edges)
   }
 end
 
-local function tree_place_client(t, r, box, area)
-  local minimum = tree_minimum({ leaf = true }, area, {})
+local function tree_place_client(t, r, box, area, a)
+  local minimum = tree_minimum({ leaf = a }, area, {})
   local w = math.min(box.w, math.max(minimum.w, r.w + minimum.left + minimum.right))
   local h = math.min(box.h, math.max(minimum.h, r.h + minimum.top + minimum.bottom))
   local x = math.max(box.x, math.min(r.x - minimum.left, box.x + box.w - w))
@@ -1118,8 +1138,8 @@ local function tree_solve_render(st, n, req, box, live, geom, area)
           x = box.x + math.floor((box.w - cw) / 2),
           y = box.y + math.floor((box.h - ch) / 2),
           w = cw, h = ch,
-        }, box, area)
-      elseif g then tree_place_client(t, g, box, area) else t:place(box) end
+        }, box, area, a)
+      elseif g then tree_place_client(t, g, box, area, a) else t:place(box) end
     end
     return
   end
@@ -1210,8 +1230,8 @@ local function tree_render(st, n, box, live, geom, area, minimum)
           x = box.x + math.floor((box.w - cw) / 2),
           y = box.y + math.floor((box.h - ch) / 2),
           w = cw, h = ch,
-        }, box, area)
-      elseif g then tree_place_client(t, g, box, area) else t:place(box) end
+        }, box, area, a)
+      elseif g then tree_place_client(t, g, box, area, a) else t:place(box) end
     end
     return
   end

@@ -2044,6 +2044,12 @@ function applyLuaColumns(initialClients, layout) {
   }
 
   const collapse = Math.max(1, options.collapseSize)
+  // A grouped window draws its group bar (~28px) inside its cell, above the
+  // client — reserve it on the height axis or a collapsed group shows only
+  // collapseSize-bar pixels of window.
+  const GROUP_BAR = 30
+  const slotBar = s => outer === "y" && s.windows.some(w => w.grouped) ? GROUP_BAR : 0
+  const memberBar = w => inner === "y" && w.grouped ? GROUP_BAR : 0
   const rects = {}
   const n = slots.length
   const oStart = outer === "x" ? area.x : area.y
@@ -2051,7 +2057,7 @@ function applyLuaColumns(initialClients, layout) {
   const iStart = inner === "x" ? area.x : area.y
   const iSpan = inner === "x" ? area.w : area.h
   const oPads = 2 * FLAT_EDGE + 2 * FLAT_SEAM * (n - 1)
-  const sibMin = s => Math.max(1, Model.minWindowsSpan(s.windows, outer, collapse))
+  const sibMin = s => Math.max(1, Model.minWindowsSpan(s.windows, outer, collapse) + slotBar(s))
   const otherSum = slots.reduce((sum, s, i) =>
     i === focusedIndex ? sum : sum + sibMin(s), 0)
   // Sibling minimums can overflow the outer span (stale geometry, merged
@@ -2086,10 +2092,11 @@ function applyLuaColumns(initialClients, layout) {
       const isFocused = slotFocused && w.address === requestedAddress
       let size
       if (slotFocused) {
-        size = isFocused ? Math.max(1, iAvail - iSib * others) : iSib
+        const iBars = members.reduce((sum, mm) => sum + (mm.address !== requestedAddress ? memberBar(mm) : 0), 0)
+        size = isFocused ? Math.max(1, iAvail - iSib * others - iBars) : iSib + memberBar(w)
       } else {
         const curSum = members.reduce((sum, mm) => sum + Math.max(1, ihi(mm) - ilo(mm)), 0)
-        size = Math.max(1, Math.round(iAvail * Math.max(1, ihi(w) - ilo(w)) / curSum))
+        size = Math.max(1, Math.round(iAvail * Math.max(1, ihi(w) - ilo(w)) / curSum)) + memberBar(w)
       }
       const ibefore = j === 0 ? FLAT_EDGE : FLAT_SEAM
       const iafter = j === m - 1 ? FLAT_EDGE : FLAT_SEAM

@@ -156,6 +156,7 @@ Panel {
 
         ButtonGroup {
           id: tabs
+          anchors.horizontalCenter: parent.horizontalCenter
           foreground: root.bar.foreground
           options: [
             { value: "expansion", label: strings.t("tab.expansion") },

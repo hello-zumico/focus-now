@@ -183,8 +183,10 @@ function windowMeta(client) {
     pinned: !!client.pinned,
     mapped: client.mapped !== false,
     // Grouped windows draw a group bar inside their cell, above the client —
-    // the layouts reserve it on top of the collapse floor.
+    // the layouts reserve it on top of the collapse floor. groupSize matters
+    // because a stacked groupbar draws one strip per member.
     grouped: Array.isArray(client.grouped) ? client.grouped.length > 0 : !!client.grouped,
+    groupSize: Array.isArray(client.grouped) ? client.grouped.length : (client.grouped ? 1 : 0),
     monitor: numberOr(client.monitor, -1),
     tags: Array.isArray(client.tags) ? client.tags.map(String) : []
   }

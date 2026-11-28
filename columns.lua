@@ -332,14 +332,18 @@ end
 -- reserve the bar height on top of the floor — a collapsed group otherwise
 -- shows only floor-bar pixels of window (a solo group rendered at 4px once).
 grouped_addrs = {}
-local function group_bar_overhead()
-  local h, g = 22, 5
+local function group_bar_overhead(members)
+  local h, g, stacked = 22, 5, false
   if hl and hl.get_config then
     local enabled = hl.get_config("group.groupbar.enabled")
     if enabled == false or enabled == 0 then return 0 end
     h = tonumber(hl.get_config("group.groupbar.height")) or h
     g = tonumber(hl.get_config("group.groupbar.gaps_in")) or g
+    local s = hl.get_config("group.groupbar.stacked")
+    stacked = s == true or s == 1
   end
+  -- Stacked bars render one title strip per member; tabbed renders one total.
+  if stacked then return (members or 1) * (h + g) + 2 end
   return h + g + 2
 end
 
@@ -350,7 +354,9 @@ local function live_addrs(ctx)
     if w and w.address then
       map[w.address] = t
       grouped_addrs = grouped_addrs or {}
-      grouped_addrs[w.address] = (w.group ~= nil) or nil
+      -- Member count, not a boolean: a stacked groupbar reserves one strip
+      -- per member.
+      grouped_addrs[w.address] = w.group and w.group.size or nil
       order[#order + 1] = w.address
     end
   end
@@ -631,7 +637,7 @@ local function register_flat(name, outer)
           if t and not st.geom[a] then
             -- A grouped member's bar draws inside its cell: reserve it on the
             -- height axis or a collapsed member shows only floor-bar pixels.
-            local bar = (grouped_addrs and grouped_addrs[a]) and group_bar_overhead() or 0
+            local bar = (grouped_addrs and grouped_addrs[a]) and group_bar_overhead(grouped_addrs[a]) or 0
             if horizontal then
               t:place({ x = mx, y = my, w = bw, h = math.max(1, ch + top + bottom + bar) })
             else
@@ -1048,7 +1054,7 @@ local function tree_minimum(n, area, edges)
     local left = border + (edges.left and 0 or (gaps.left or 0))
     local right = border + (edges.right and 0 or (gaps.right or 0))
     local top = border + (edges.top and 0 or (gaps.top or 0))
-    if grouped_addrs and grouped_addrs[n.leaf] then top = top + group_bar_overhead() end
+    if grouped_addrs and grouped_addrs[n.leaf] then top = top + group_bar_overhead(grouped_addrs[n.leaf]) end
     local bottom = border + (edges.bottom and 0 or (gaps.bottom or 0))
     return { w = collapse_floor() + left + right, h = collapse_floor() + top + bottom,
       left = left, right = right, top = top, bottom = bottom }

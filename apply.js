@@ -2044,12 +2044,17 @@ function applyLuaColumns(initialClients, layout) {
   }
 
   const collapse = Math.max(1, options.collapseSize)
-  // A grouped window draws its group bar (~28px) inside its cell, above the
-  // client — reserve it on the height axis or a collapsed group shows only
-  // collapseSize-bar pixels of window.
-  const GROUP_BAR = 30
-  const slotBar = s => outer === "y" && s.windows.some(w => w.grouped) ? GROUP_BAR : 0
-  const memberBar = w => inner === "y" && w.grouped ? GROUP_BAR : 0
+  // A grouped window draws its group bar inside its cell, above the client —
+  // reserve it on the height axis or a collapsed group shows only
+  // collapseSize-bar pixels of window. A stacked groupbar draws one title
+  // strip per member.
+  const gb = k => Model.parseJson(call(["getoption", "group:groupbar:" + k, "-j"]), {}) || {}
+  const gbStrip = gb("height").int || 22, gbGap = gb("gaps_in").int || 5
+  const gbOn = gb("enabled").bool !== false, gbStacked = gb("stacked").bool === true
+  const groupBar = w => !gbOn || !w.grouped ? 0
+    : gbStacked ? (w.groupSize || 1) * (gbStrip + gbGap) + 2 : gbStrip + gbGap + 2
+  const slotBar = s => outer === "y" ? s.windows.reduce((m, w) => Math.max(m, groupBar(w)), 0) : 0
+  const memberBar = w => inner === "y" ? groupBar(w) : 0
   const rects = {}
   const n = slots.length
   const oStart = outer === "x" ? area.x : area.y

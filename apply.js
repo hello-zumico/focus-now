@@ -2049,10 +2049,15 @@ function applyLuaColumns(initialClients, layout) {
   // collapseSize-bar pixels of window. A stacked groupbar draws one title
   // strip per member.
   const gb = k => Model.parseJson(call(["getoption", "group:groupbar:" + k, "-j"]), {}) || {}
-  const gbStrip = gb("height").int || 22, gbGap = gb("gaps_in").int || 5
   const gbOn = gb("enabled").bool !== false, gbStacked = gb("stacked").bool === true
+  // Deco extents per Hyprland's groupbar: one strip of
+  // gaps_out+indicator_height+indicator_gap+height per member when stacked,
+  // one strip total when tabbed, plus a kept upper gap.
+  const gbUnit = (gb("gaps_out").int || 0) + (gb("indicator_height").int || 3)
+    + (gb("indicator_gap").int || 5) + (gb("height").int || 22)
+  const gbUpper = gb("keep_upper_gap").bool === false ? 0 : (gb("gaps_out").int || 0)
   const groupBar = w => !gbOn || !w.grouped ? 0
-    : gbStacked ? (w.groupSize || 1) * (gbStrip + gbGap) + 2 : gbStrip + gbGap + 2
+    : gbStacked ? (w.groupSize || 1) * gbUnit + gbUpper : gbUnit + gbUpper
   const slotBar = s => outer === "y" ? s.windows.reduce((m, w) => Math.max(m, groupBar(w)), 0) : 0
   const memberBar = w => inner === "y" ? groupBar(w) : 0
   const rects = {}

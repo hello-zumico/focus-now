@@ -333,18 +333,26 @@ end
 -- shows only floor-bar pixels of window (a solo group rendered at 4px once).
 grouped_addrs = {}
 local function group_bar_overhead(members)
-  local h, g, stacked = 22, 5, false
+  local h, gout, indh, indg, keep, stacked = 22, 0, 3, 5, true, false
   if hl and hl.get_config then
     local enabled = hl.get_config("group.groupbar.enabled")
     if enabled == false or enabled == 0 then return 0 end
     h = tonumber(hl.get_config("group.groupbar.height")) or h
-    g = tonumber(hl.get_config("group.groupbar.gaps_in")) or g
+    gout = tonumber(hl.get_config("group.groupbar.gaps_out")) or gout
+    indh = tonumber(hl.get_config("group.groupbar.indicator_height")) or indh
+    indg = tonumber(hl.get_config("group.groupbar.indicator_gap")) or indg
+    local k = hl.get_config("group.groupbar.keep_upper_gap")
+    keep = k ~= false and k ~= 0
     local s = hl.get_config("group.groupbar.stacked")
     stacked = s == true or s == 1
   end
-  -- Stacked bars render one title strip per member; tabbed renders one total.
-  if stacked then return (members or 1) * (h + g) + 2 end
-  return h + g + 2
+  -- Deco extents per Hyprland's groupbar: one (gaps_out+indicator+gap+height)
+  -- strip per member when stacked, one strip total when tabbed, plus a kept
+  -- upper gap.
+  local unit = gout + indh + indg + h
+  local upper = keep and gout or 0
+  if stacked then return (members or 1) * unit + upper end
+  return unit + upper
 end
 
 local function live_addrs(ctx)

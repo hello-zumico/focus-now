@@ -395,6 +395,8 @@ end
 -- edge (top/bottom/left/right) and thickness; without it the native
 -- groupbar only ever reserves on top via deco extents.
 grouped_addrs = {}
+-- Last client rect committed per address — place dedupe across renders.
+placed_rects = {}
 local function group_bar_side()
   local g = opts_group or {}
   if g.enabled == false then return "top" end
@@ -543,12 +545,28 @@ local function is_flex(v) return (v or 0) <= 0 end
 -- EDGE at the area edge and SEAM between siblings. The padding is recovered
 -- from the client's distance to the area edge so arbitrary rects can be
 -- rendered exactly.
-local function place_cell(t, r, area)
+local function place_cell(t, r, area, a)
   local padL = math.max(0, math.min(SEAM, r.x - area.x))
   local padR = math.max(0, math.min(SEAM, area.x + area.w - (r.x + r.w)))
   local padT = math.max(0, math.min(SEAM, r.y - area.y))
   local padB = math.max(0, math.min(SEAM, area.y + area.h - (r.y + r.h)))
-  t:place({ x = r.x - padL, y = r.y - padT, w = r.w + padL + padR, h = r.h + padT + padB })
+  local x, y = r.x - padL, r.y - padT
+  local w, h = r.w + padL + padR, r.h + padT + padB
+  -- Skip re-placing an identical rect: a second render for the same
+  -- arrangement (emit overlay after the focus render, re-emitted plan)
+  -- would re-dispatch a resize to the app — an identical-size configure
+  -- still triggers a full content reflow and reads as jitter. The live
+  -- size check catches compositor drift: if the client no longer sits at
+  -- the rect we last committed, the cache is stale and we re-place.
+  placed_rects = placed_rects or {}
+  local k = a or tostring(t)
+  local pl = placed_rects[k]
+  if pl and pl.x == x and pl.y == y and pl.w == w and pl.h == h then
+    local ws = t.window and t.window.size
+    if ws and ws.x == r.w and ws.y == r.h then return end
+  end
+  placed_rects[k] = { x = x, y = y, w = w, h = h }
+  t:place({ x = x, y = y, w = w, h = h })
 end
 
 -- Smallest cell a leaf may subdivide into: the plugin's collapse size.
@@ -686,12 +704,9 @@ local function register_flat(name, outer)
       end
       widths[fvi or n] = math.max(1, avail - assigned)
 
-      -- animate=off: rects commit instantly instead of interpolating — mute
-      -- compositor animations while placement runs, restore right after.
-      local muted_anim = false
-      if not opts_animate then
-        muted_anim = pcall(hl.config, { animations = { enabled = false } })
-      end
+      -- animate=off disables the windowsMove leaf in apply_anim_speed_leaf
+      -- (persistent — muting animations:enabled mid-render raced the
+      -- compositor's scheduling and its config writes jittered the render).
       -- animateSpeed>0: the plugin owns the "windowsMove" leaf, so only
       -- move/resize transitions take the configured duration (ms→ds). Set
       -- back to 0, the config's own definition is re-emitted so the override
@@ -822,11 +837,9 @@ local function register_flat(name, outer)
             r.x = math.max(b.x, math.min(r.x, b.x + b.w - r.w))
             r.y = math.max(b.y, math.min(r.y, b.y + b.h - r.h))
           end
-          if r then place_cell(t, r, area) end
+          if r then place_cell(t, r, area, a) end
         end
       end
-
-      if muted_anim then pcall(hl.config, { animations = { enabled = true } }) end
     end,
 
     layout_msg = function(ctx, msg)
@@ -1282,6 +1295,16 @@ local function tree_place_client(t, r, box, area, a)
   local h = math.min(box.h, math.max(minimum.h, r.h + top + bottom))
   local x = math.max(box.x, math.min(r.x - left, box.x + box.w - w))
   local y = math.max(box.y, math.min(r.y - top, box.y + box.h - h))
+  -- Same identical-rect dedupe as place_cell: re-rendering an unchanged
+  -- arrangement must not re-dispatch a resize to the app. Live size check
+  -- re-asserts if the compositor drifted the client off our last commit.
+  placed_rects = placed_rects or {}
+  local pl = placed_rects[a]
+  if pl and pl.x == x and pl.y == y and pl.w == w and pl.h == h then
+    local ws = t.window and t.window.size
+    if ws and ws.x == w - left - right and ws.y == h - top - bottom then return end
+  end
+  placed_rects[a] = { x = x, y = y, w = w, h = h }
   t:place({ x = x, y = y, w = w, h = h })
 end
 
@@ -1734,10 +1757,6 @@ hl.layout.register("tree", {
     -- resize_on_border both reach here through resizeTarget).
     tree_pointer_engine(st, ctx)
     if st.tree then
-      local muted_anim = false
-      if not opts_animate then
-        muted_anim = pcall(hl.config, { animations = { enabled = false } })
-      end
       apply_anim_speed_leaf()
       -- A "sizes" plan renders as an overlay: demands are solved and every
       -- leaf lands at its solved box, but node ratios are never mutated —
@@ -1758,7 +1777,6 @@ hl.layout.register("tree", {
           tree_render(st, st.tree, ctx.area, live, st.geom or {}, ctx.area, minimum)
         end
       end
-      if muted_anim then pcall(hl.config, { animations = { enabled = true } }) end
     end
   end,
 

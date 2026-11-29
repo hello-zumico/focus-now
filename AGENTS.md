@@ -84,6 +84,17 @@ to `~/.config/hypr/focus-now-columns.lua` on start — edits to the
 generated file are overwritten. Edit `columns.lua` in the repo and copy
 to BOTH the plugin dir and `~/.config/hypr/`.
 
+Render-path invariants: `place_cell`/`tree_place_client` dedupe on
+`placed_rects` — an identical re-placement (emit render after the focus
+render, re-emitted plan) is skipped because an equal-size configure still
+reflows app content and reads as jitter; the live `t.window.size` check
+re-asserts if the compositor drifted the client off the last commit. Do
+NOT mute `animations:enabled` inside renders — the flag restores before
+the compositor schedules the move, so the mute never covers it and its
+config writes jitter the pass; `animate=off` instead disables the
+`windowsMove` leaf persistently (tracked as `-1` in
+`/tmp/focus-now-animspeed`, reverted by the animSpeed revert path).
+
 ## base/mode config invariant
 
 `columns.<ws>.base` wins over `mode` in the desired-layout computation —

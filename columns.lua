@@ -253,6 +253,22 @@ function focus_now_set_hover_release(v)
   hover_released = v and true or false
 end
 
+-- geom/sizes verbs freeze while the pointer sits off every window, so a
+-- stale hover-armed apply can't yank the layout. A window that just opened
+-- is different: its expansion emit is structural, and dropping it strands
+-- the leaf at the collapse floor until the pointer re-enters. Emits that
+-- name a leaf registered in the last few seconds bypass the freeze.
+local function verb_frozen(st, rest)
+  if not hover_released then return false end
+  local fresh = st.new_leaf_at
+  if not fresh then return true end
+  for a in rest:gmatch("(0x%x+)") do
+    local t = fresh[a]
+    if t and os.clock() - t < 5 then return false end
+  end
+  return true
+end
+
 local function column_opts()
   local f = io.open(CONFIG_PATH, "r")
   if not f then return {} end
@@ -503,6 +519,8 @@ local function reconcile(ctx, st, opts, stackOpen)
         st.cols[#st.cols + 1] = { addr }
       end
       registered[addr] = true
+      st.new_leaf_at = st.new_leaf_at or {}
+      st.new_leaf_at[addr] = os.clock()
     end
   end
 end
@@ -785,7 +803,7 @@ local function register_flat(name, outer)
         -- columns and rows collapse on each window's own axis. While the
         -- pointer sits off every window the render stays even — a racing
         -- expand apply's geom would re-expand it, so drop the verb.
-        if hover_released then return true end
+        if verb_frozen(st, rest) then return true end
         st.geom = {}
         for a, x, y, w, h in rest:gmatch("(0x%x+):(%-?%d+),(%-?%d+),(%-?%d+),(%-?%d+)") do
           st.geom[a] = { x = tonumber(x), y = tonumber(y), w = tonumber(w), h = tonumber(h) }
@@ -1134,6 +1152,8 @@ local function tree_reconcile(ctx, st, live)
     if a and not inTree[a] then
       tree_insert(st, a, tree_focused(st, live, a))
       inTree[a] = true
+      st.new_leaf_at = st.new_leaf_at or {}
+      st.new_leaf_at[a] = os.clock()
     end
   end
 end
@@ -1710,7 +1730,7 @@ hl.layout.register("tree", {
       -- Per-window client sizes from apply.js: "sizes a:w,h b:w,h ...".
       -- The tree solves node ratios from the demands — exact shares, no
       -- clamps. Freeze while the pointer sits off every window.
-      if hover_released then return true end
+      if verb_frozen(st, rest) then return true end
       st.sizes = {}
       for a, w, h in rest:gmatch("(0x%x+):(%-?%d+),(%-?%d+)") do
         -- Never accept a sub-collapse demand: a 0/1px request renders a
@@ -1722,7 +1742,7 @@ hl.layout.register("tree", {
       -- Exact client rects from apply.js, same contract as the flat
       -- layouts: they override tree placement and a structural verb clears
       -- them. Freeze while the pointer sits off every window.
-      if hover_released then return true end
+      if verb_frozen(st, rest) then return true end
       st.geom = {}
       st.sizes = {}
       for a, x, y, w, h in rest:gmatch("(0x%x+):(%-?%d+),(%-?%d+),(%-?%d+),(%-?%d+)") do

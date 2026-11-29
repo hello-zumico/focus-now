@@ -105,10 +105,7 @@ Focused pops stay on top via the `window.active` handler →
 `bring_to_top` (the pop script raises once at pop time, but later
 renders/focus raises can reorder it under siblings). Pop border comes
 from `popup.color` + the `focus-now-pop-border` windowrule (disabled
-when unset). Known limit: an app that declares itself non-resizable
-(e.g. devin-desktop ships `resizable:false`) gets its floating size
-clamped by the compositor — move works, resize no-ops; tiled placement
-ignores the hint. Classic `hyprctl dispatch <string>` is shimmed to
+when unset). Classic `hyprctl dispatch <string>` is shimmed to
 `hl.dispatch(<string>)` — bare dispatcher names (`resizewindowpixel
 exact …`) are a lua parse error and silently never run; only
 `hl.dsp.*` expressions survive it.
@@ -124,6 +121,14 @@ the window already sits at the placement (dispatched no-ops still emit
 window events that schedule the next apply); `restorePreviousFloating`
 never same-window-restores a pop (the pop branch owns its rect);
 `hover-monitor`'s leave check uses a 24px outward margin.
+Pops are expand-only: the pop branch emits no managed mode, so the
+hover monitor never spawns and `restorePreviousFloating` skips them —
+the window keeps its expanded rect until popped back in. A corollary
+that burned real debugging time: an armed restore makes a window look
+compositor-clamped — every probe resize lands, then the next apply or
+monitor tick snaps it back to the saved rect, so polls only ever see
+the restored size. Suspect the restore path before suspecting client
+size hints.
 
 Render-path invariants: `place_cell`/`tree_place_client` dedupe on
 `placed_rects` — an identical re-placement (emit render after the focus

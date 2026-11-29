@@ -348,8 +348,9 @@ test("a popped-out window expands to the floating share on focus", t => {
   const fx = fixture(t, workspaceState([popped, sibling], { activewindow: popped }))
   const result = runApply(fx, applyArgs(fx, "popped"))
   // Popped = managed floating: expands to the 0.85 share of the 1000x760
-  // work area and emits the pre-expansion rect so defocus restores it.
-  assert.deepEqual(JSON.parse(result.stdout), { address: "popped", managed: "floating:0:40:500:760" })
+  // work area and emits no managed mode — nothing arms a leave-restore,
+  // so the window holds its expanded rect until it is popped back in.
+  assert.deepEqual(JSON.parse(result.stdout), { address: "popped", managed: "" })
   assert.match(result.log, /window\.resize/)
   const client = result.state.clients.find(w => w.address === "popped")
   assert.deepEqual(client.size, [850, 646])

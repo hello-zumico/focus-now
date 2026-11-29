@@ -211,9 +211,13 @@ function restoreRectangle(targetAddress, rectangle) {
   return true
 }
 
-function restorePreviousFloating(restoreCurrent) {
+function restorePreviousFloating(restoreCurrent, clients) {
   const rectangle = Model.parseManagedFloating(previousMode)
   if (!rectangle || (previousAddress === requestedAddress && !restoreCurrent)) return
+  // Popped windows hold their rect — a stale saved mode must not shrink a
+  // pop back when focus lands elsewhere.
+  const prev = previousAddress && clients ? clients[previousAddress] : null
+  if (prev && Model.hasTag(prev, "pop")) return
   restoreRectangle(previousAddress, rectangle)
 }
 
@@ -2566,7 +2570,7 @@ try {
   const sameIsPop = previousAddress === requestedAddress && !!targetWindow &&
     Model.hasTag(targetWindow, "pop")
   if (sameWorkspace) restorePreviousFloating(
-    (expandMode !== "near" || !includeFloating) && !sameIsPop)
+    (expandMode !== "near" || !includeFloating) && !sameIsPop, initial)
   if (sameWorkspace && !(stickyFullscreen && expandMode === "fullscreen") &&
       previousAddress && previousAddress !== requestedAddress &&
       (previousMode === "fullscreen" || previousMode === "maximized")) {
@@ -2648,13 +2652,13 @@ try {
   const current = postClear[requestedAddress]
   // A popped-out window (+pop: floating+pinned) is an explicit opt into
   // managed floating, so the pin/pop exclusions in isActionable don't apply:
-  // focus expands it to the workspace's floating share and the emit arms the
-  // restore that shrinks it back when focus moves on.
+  // focus expands it to the workspace's floating share — and leaves it there.
+  // No managed mode is emitted: nothing arms a leave-restore or spawns the
+  // hover monitor, so the pop keeps its size and position until popped in.
   if (current && current.floating && Model.hasTag(current, "pop")) {
-    const savedRectangle = previousAddress === requestedAddress ? Model.parseManagedFloating(previousMode) : null
     const applied = applyPopExpansion(current)
     trace("POP-EXPAND " + requestedAddress.slice(-6) + " " + JSON.stringify({ applied, w: current.w, h: current.h }))
-    emit(savedRectangle ? previousMode : (applied ? Model.managedFloatingMode(current) : ""))
+    emit("")
     process.exit(0)
   }
   if (!Model.isActionable(current, includeFloating)) {

@@ -174,12 +174,16 @@ synthetic `bins` — a fixed key list silently drops every key the writer
 didn't know (`popup`, `colorHistory`, `floating` overrides vanished on
 the next unrelated save).
 
-Pop-expansion has a settle race: the omarchy pop script's own
-float/resize/center/pin/tag sequence runs ~1-2s and can swallow an
-expand dispatched mid-sequence. A dispatched pop expand schedules one
-detached re-apply via `hl.exec_cmd("sleep 2 && exec node apply.js …")`
-(poprecheck marker prevents chaining; placedAlready makes it a no-op
-once placed). `hyprctl reload` strips floating/pin/pop tags — pops
+A pop expands ONCE per tag instance: `/tmp/focus-now-pop-marks.json`
+records the target rect plus the seed size (whatever the window sat at
+when first dispatched — the pop script's 1300x900 settle size). Retry
+is only earned while the window still shows that seed size — any other
+size is the user's manual resize and is NEVER expanded over ("kept").
+Marks prune when the window loses floating/pop state (re-pop expands
+fresh) or after 1h. The dispatched expand schedules one detached
+re-apply via `hl.exec_cmd("sleep 2 && exec node apply.js …")` (poprecheck
+marker prevents chaining) for resizes swallowed by the script's ~1-2s
+settle sequence. `hyprctl reload` strips floating/pin/pop tags — pops
 must be recreated to test pop paths after any reload.
 
 ## base/mode config invariant

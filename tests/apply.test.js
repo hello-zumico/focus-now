@@ -291,7 +291,8 @@ function runApply(fixture, args) {
       FOCUS_NOW_DEBUG: "",
       // Isolates apply.js's per-workspace columns read from the real
       // ~/.config/omarchy/focus-now.json.
-      FOCUS_NOW_CONFIG: path.join(fixture.statePath, "..", "config.json")
+      FOCUS_NOW_CONFIG: path.join(fixture.statePath, "..", "config.json"),
+      FOCUS_NOW_POP_MARKS: path.join(fixture.statePath, "..", "pop-marks.json")
     }
   })
   assert.equal(result.status, 0, result.stderr)
@@ -354,6 +355,21 @@ test("a popped-out window expands to the floating share on focus", t => {
   assert.match(result.log, /window\.resize/)
   const client = result.state.clients.find(w => w.address === "popped")
   assert.deepEqual(client.size, [850, 646])
+})
+
+test("a manually resized pop is never re-expanded", t => {
+  const popped = win("popped", 0, 40, 500, 760, { tags: ["pop"], floating: true, pinned: true, workspace: { id: 42, name: "42" } })
+  const fx = fixture(t, workspaceState([popped], { activewindow: popped }))
+  runApply(fx, applyArgs(fx, "popped"))
+  // User resizes the expanded pop down — the mark's seed-vs-target check
+  // must read it as user sizing, not script settle, and leave it alone.
+  const resized = JSON.parse(fs.readFileSync(fx.statePath, "utf8"))
+  resized.clients.find(w => w.address === "popped").size = [600, 400]
+  fs.writeFileSync(fx.statePath, JSON.stringify(resized))
+  fs.writeFileSync(fx.logPath, "")
+  const second = runApply(fx, applyArgs(fx, "popped"))
+  assert.equal(second.log.includes("window.resize"), false, second.log)
+  assert.deepEqual(second.state.clients.find(w => w.address === "popped").size, [600, 400])
 })
 
 test("a user-owned fullscreen state is preserved", t => {

@@ -291,25 +291,49 @@ function applyFloatingMode(target) {
   return true
 }
 
-// Popped-out windows expand on focus alone — unlike includeFloating hover
-// expansion, the pop was an explicit opt into managed floating, so no
-// pointer-inside gate applies. Returns "dispatched" when a resize eval went
-// out, "placed" when the window already sat at the target, false otherwise.
-function applyPopExpansion(current) {
+// A pop expands ONCE: the mark records the target rect and the size the
+// window sat at when we first dispatched (the script's settle size). Retry
+// is only earned while the window still shows that seed size — any other
+// size is the user's own manual resize and must never be expanded over.
+// Marks prune when the window loses the pop tag (re-pop expands fresh).
+const POP_MARKS_PATH = process.env.FOCUS_NOW_POP_MARKS || "/tmp/focus-now-pop-marks.json"
+function popMarks() {
+  try { return JSON.parse(fs.readFileSync(POP_MARKS_PATH, "utf8")) || {} } catch (_) { return {} }
+}
+function savePopMarks(marks) {
+  try { fs.writeFileSync(POP_MARKS_PATH, JSON.stringify(marks)) } catch (_) {}
+}
+
+// Returns { state: "dispatched"|"placed"|"kept"|false, record?: mark }.
+function applyPopExpansion(current, mark) {
   options.columns = columnsCfg()
   const area = Model.floatingTarget(current, monitors(), options, floatingWorkspaceName(current))
   const rectangle = Model.floatingPlacement(current, area, cursor())
-  if (!rectangle) return false
-  if (placedAlready(current, rectangle)) return "placed"
+  if (!rectangle) return { state: false }
+  if (mark) {
+    if (placedAlready(current, rectangle)) return { state: "placed" }
+    if (current.w === mark.seedW && current.h === mark.seedH && mark.tries < 3) {
+      lua(Model.floatingResizeEval(requestedAddress, rectangle))
+      mark.tries += 1
+      return { state: "dispatched", record: mark }
+    }
+    return { state: "kept" }
+  }
+  const record = {
+    x: rectangle.x, y: rectangle.y, w: rectangle.w, h: rectangle.h,
+    seedW: current.w, seedH: current.h, tries: 1, ts: Date.now()
+  }
+  if (placedAlready(current, rectangle)) return { state: "placed", record }
   lua(Model.floatingResizeEval(requestedAddress, rectangle))
-  return "dispatched"
+  return { state: "dispatched", record }
 }
 
 // The omarchy-hyprland-window-pop sequence (float → resize → move → center →
 // pin → tag) takes ~1-2s; a resize dispatched mid-sequence can be dropped,
 // leaving the window at the script's 1300x900 until the next focus event.
-// Schedule one detached re-apply — placedAlready makes it a no-op once the
-// expand landed, and the poprecheck marker keeps the retry from chaining.
+// Schedule one detached re-apply — the seed-size check makes it a no-op
+// once the expand landed (or the user resized), and the poprecheck marker
+// keeps the retry from chaining.
 function schedulePopReapply() {
   if (process.argv.includes("poprecheck")) return
   const argv = process.argv.slice(2)
@@ -2669,13 +2693,24 @@ try {
   const current = postClear[requestedAddress]
   // A popped-out window (+pop: floating+pinned) is an explicit opt into
   // managed floating, so the pin/pop exclusions in isActionable don't apply:
-  // focus expands it to the workspace's floating share — and leaves it there.
-  // No managed mode is emitted: nothing arms a leave-restore or spawns the
-  // hover monitor, so the pop keeps its size and position until popped in.
+  // focus expands it to the workspace's floating share — exactly once, then
+  // the pop keeps whatever size and position the user gives it. No managed
+  // mode is emitted: nothing arms a leave-restore or spawns the monitor.
   if (current && current.floating && Model.hasTag(current, "pop")) {
-    const applied = applyPopExpansion(current)
-    trace("POP-EXPAND " + requestedAddress.slice(-6) + " " + JSON.stringify({ applied, w: current.w, h: current.h }))
-    if (applied === "dispatched") schedulePopReapply()
+    const marks = popMarks()
+    let dirty = false
+    for (const addr of Object.keys(marks)) {
+      const w = postClear[addr]
+      if (!w || !w.floating || !Model.hasTag(w, "pop") || Date.now() - (marks[addr].ts || 0) > 3600000) {
+        delete marks[addr]
+        dirty = true
+      }
+    }
+    const applied = applyPopExpansion(current, marks[requestedAddress])
+    if (applied.record) { marks[requestedAddress] = applied.record; dirty = true }
+    if (dirty) savePopMarks(marks)
+    trace("POP-EXPAND " + requestedAddress.slice(-6) + " " + JSON.stringify({ applied: applied.state, w: current.w, h: current.h }))
+    if (applied.state === "dispatched") schedulePopReapply()
     emit("")
     process.exit(0)
   }

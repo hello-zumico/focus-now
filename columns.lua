@@ -347,12 +347,21 @@ local function pop_border_color()
   if c:sub(1, 1) ~= "#" then return nil end
   return "rgba(" .. c:sub(2) .. (#c == 7 and "ff" or "") .. ")"
 end
+-- +popup marks floating-on-open windows (popups-on-open enabled); the same
+-- marker border identifies them alongside Super+O pops.
 local function register_pop_rule()
   local c = pop_border_color()
+  local pair = (c or "rgba(00000000)") .. " " .. (c or "rgba(00000000)")
   hl.window_rule({
     name = "focus-now-pop-border",
     match = { tag = "pop" },
-    border_color = (c or "rgba(00000000)") .. " " .. (c or "rgba(00000000)"),
+    border_color = pair,
+    enabled = c ~= nil,
+  })
+  hl.window_rule({
+    name = "focus-now-popup-border",
+    match = { tag = "popup" },
+    border_color = pair,
     enabled = c ~= nil,
   })
 end
@@ -2199,6 +2208,16 @@ local fn_opened_at = {}
 -- a floating window hovers over everything and reads as a confusing popup.
 -- Skip windows the user popped out (+pop / mid-restore), floating-mode
 -- workspace members, and anything on a special workspace.
+local function popup_skip(window)
+  if not window or not window.floating then return true end
+  local ws = window.workspace
+  if ws and ws.name and ws.name:match("^special:") then return true end
+  for _, tag in ipairs(window.tags or {}) do
+    if tag == "omarchy-floating-workspace" or tag == "pop" or tag == "popup" then return true end
+  end
+  return false
+end
+
 local function unfloat_popup(address)
   local window = hl.get_window("address:" .. tostring(address))
   if not window or not window.floating then return end
@@ -2206,14 +2225,31 @@ local function unfloat_popup(address)
   if restore and restore[address] then return end
   local ws = window.workspace
   if ws and ws.name and ws.name:match("^special:") then return end
+  local has_popup = false
   for _, tag in ipairs(window.tags or {}) do
     if tag == "omarchy-floating-workspace" or tag == "pop" then return end
+    if tag == "popup" then has_popup = true end
+  end
+  if has_popup then
+    hl.dispatch(hl.dsp.window.tag({ window = "address:" .. tostring(address), tag = "-popup" }))
   end
   hl.dispatch(hl.dsp.window.float({ window = "address:" .. tostring(address), action = "off" }))
 end
 
+-- With popups-on-open enabled, a floating-on-open window keeps its float and
+-- gets tagged +popup so the border rule marks it the way Super+O pops are.
+local function tag_popup(address)
+  local window = hl.get_window("address:" .. tostring(address))
+  if popup_skip(window) then return end
+  hl.dispatch(hl.dsp.window.tag({ window = "address:" .. tostring(address), tag = "+popup" }))
+end
+
 local function popup_unfloat_allowed()
   return opts_popup ~= nil and not opts_popup.on_open
+end
+
+local function popup_tag_allowed()
+  return opts_popup ~= nil and opts_popup.on_open == true
 end
 
 hl.on("window.open", function(window)
@@ -2221,12 +2257,13 @@ hl.on("window.open", function(window)
   local ws = window.workspace
   fn_last_ws[window.address] = ws and ws.name or nil
   fn_opened_at[window.address] = os.time()
-  if not popup_unfloat_allowed() then return end
   local address = window.address
-  unfloat_popup(address)
+  if popup_unfloat_allowed() then unfloat_popup(address)
+  elseif popup_tag_allowed() then tag_popup(address) end
   -- Some float/tag rules land a beat after open; catch stragglers once.
   hl.timer(function()
-    if popup_unfloat_allowed() then unfloat_popup(address) end
+    if popup_unfloat_allowed() then unfloat_popup(address)
+    elseif popup_tag_allowed() then tag_popup(address) end
   end, { timeout = 150, type = "oneshot" })
 end)
 
@@ -2242,9 +2279,10 @@ hl.on("window.update_rules", function(window)
   if not (window and window.address) then return end
   local address = window.address
   hl.timer(function()
-    if not popup_unfloat_allowed() then return end
     local opened = fn_opened_at[address]
-    if opened and os.time() - opened <= 8 then unfloat_popup(address) end
+    if not opened or os.time() - opened > 8 then return end
+    if popup_unfloat_allowed() then unfloat_popup(address)
+    elseif popup_tag_allowed() then tag_popup(address) end
   end, { timeout = 80, type = "oneshot" })
 end)
 

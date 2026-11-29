@@ -113,14 +113,14 @@ Item {
   // The config-load path sets rawConfig before configLoaded, so the first
   // group-look sync can run before its own guard is satisfied — re-run when
   // the flag lands.
-  onConfigLoadedChanged: if (configLoaded) { syncGroupLook(); syncPopColor() }
+  onConfigLoadedChanged: if (configLoaded) { syncGroupLook(); syncPopup() }
 
   onConfigChanged: {
     if (!root.ipcOwner) return
     syncBins()
     syncBridges()
     syncGroupLook()
-    syncPopColor()
+    syncPopup()
     if (!config.enabled) {
       root.clearManagedWindow()
       pendingAddress = ""
@@ -216,21 +216,27 @@ Item {
   function setPopupOption(patch) {
     var merged = Object.assign({}, (rawConfig && rawConfig.popup) || {}, patch || {})
     saveConfig({ popup: merged })
-    syncPopColor()
+    syncPopup()
   }
   function setPopupOnOpen(value) { setPopupOption({ onOpen: !!value }) }
   function setPopupColor(value) { setPopupOption({ color: String(value || "") }) }
 
   // Mirrors the tag-matched border rule columns.lua registers at load so a
-  // color edit applies without a compositor reload.
-  function syncPopColor() {
+  // color edit applies without a compositor reload — and updates the
+  // module's opts_popup global, which is parsed once at load: without the
+  // live write the onOpen toggle has no effect until a reload.
+  function syncPopup() {
     if (!root.ipcOwner || root.destroyed || !root.configLoaded) return
     var c = Model.toHlColor(config.popup.color)
     // border_color is "active inactive" — the pop marker must not fade on
     // focus loss, so both states get the configured color.
     var ruleColor = c ? (c + " " + c) : "rgba(00000000) rgba(00000000)"
     popColorProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "eval",
-      'hl.window_rule({name="focus-now-pop-border",match={tag="pop"},border_color="'
+      'if opts_popup then opts_popup.on_open = ' + (config.popup.onOpen ? "true" : "false")
+      + '; opts_popup.color = ' + JSON.stringify(String(config.popup.color || "")) + ' end; '
+      + 'hl.window_rule({name="focus-now-pop-border",match={tag="pop"},border_color="'
+      + ruleColor + '",enabled=' + (c ? "true" : "false") + '}); '
+      + 'hl.window_rule({name="focus-now-popup-border",match={tag="popup"},border_color="'
       + ruleColor + '",enabled=' + (c ? "true" : "false") + '})']
     popColorProc.running = false
     popColorProc.running = true
@@ -661,7 +667,7 @@ Item {
     root.installFlatLayout()
     root.syncBridges()
     root.syncGroupLook()
-    root.syncPopColor()
+    root.syncPopup()
     root.refreshWorkspaces()
   }
 

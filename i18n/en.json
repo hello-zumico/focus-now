@@ -21,7 +21,7 @@
   "behavior.popup": "Popups on open",
   "behavior.popup.hint": "Let apps open as floating windows (Steam, dialogs). Off tiles them so nothing hovers over your tiled windows.",
   "behavior.popcolor": "Popped window color",
-  "behavior.popcolor.hint": "Border color for windows popped out with Super+O, so they read as floating over your tiles.",
+  "behavior.popcolor.hint": "Border color for windows popped out with Super+O or floated on open, so they read as floating over your tiles.",
   "section.floatingSize": "Initial Floating Window Size",
   "row.hoverDelay": "Hover delay",
   "row.hoverDelay.hint": "Pointer rest time before a window expands. 0 is instant.",

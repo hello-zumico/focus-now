@@ -165,9 +165,21 @@ carries the globals).
 `hl.window_rule`'s `border_color` is a two-color string
 `"<active> <inactive>"` — a single color only paints the focused border.
 The pop marker (`register_pop_rule`, mirrored by the service's
-`syncPopColor`) writes the configured color twice so the highlight
+`syncPopup`) writes the configured color twice so the highlight
 survives focus loss. Gradient-table form `{colors=, angle=}` is accepted
 too but is still active-only; `{active=, inactive=}` is rejected.
+The marker covers TWO tags: `pop` (Super+O pops) and `popup`
+(floating-on-open windows tagged by the popups-on-open path when
+`popup.onOpen` is true; when false those windows are unfloated instead).
+`match = { floating = ... }` is not a legal matcher — tag matching is
+the only way to mark floating state.
+
+`opts_popup`/`opts_group`/`config_cache` are module GLOBALS (no `local`)
+— the service's `syncPopup`/`syncGroupLook` evals write them live so
+toggles take effect without a `hyprctl reload`. Any new opt the lua
+reads at load needs the same live-sync or it silently ignores changes
+until a reload (the popups-on-open toggle was dead for exactly this
+reason).
 
 `saveConfig` must write `Object.assign({}, merged, normalized)` minus the
 synthetic `bins` — a fixed key list silently drops every key the writer

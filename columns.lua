@@ -1288,26 +1288,43 @@ local function tree_req(st, n, sizes, leafCount, area, minimum, focused)
   return { w = math.max(r0.w, r1.w), h = r0.h + r1.h, minW = math.max(r0.minW, r1.minW), minH = r0.minH + r1.minH, focused = r0.focused or r1.focused, _r0 = r0, _r1 = r1, _dir = "v" }
 end
 
+-- Place one leaf's client inside its solved box. The focus contract is
+-- absolute here: the focused leaf ALWAYS fills the box — a stale exact
+-- rect (geom emitted for an older arrangement, or one that crossed from a
+-- flat workspace) must never leave it under-expanded with empty margins
+-- that read as a popup. Non-focused geom rects are clamped INTO the box
+-- for the same reason — a stale rect cannot escape the collapsed cell.
+local function tree_leaf_place(st, t, a, box, area, geom, focused)
+  local ps = st.pseudo and st.pseudo[a]
+  if ps and ps.w > 0 and ps.h > 0 and ps.w >= collapse_floor() and ps.h >= collapse_floor() then
+    -- Pseudo box: a fixed client size centered in the compartment.
+    local cw = math.min(ps.w, math.max(1, box.w - 2 * SEAM))
+    local ch = math.min(ps.h, math.max(1, box.h - 2 * SEAM))
+    tree_place_client(t, {
+      x = box.x + math.floor((box.w - cw) / 2),
+      y = box.y + math.floor((box.h - ch) / 2),
+      w = cw, h = ch,
+    }, box, area, a)
+    return
+  end
+  local g = not focused and sane_geom(geom[a], area)
+  if not g then
+    tree_place_client(t, box, box, area, a)
+    return
+  end
+  g.w = math.min(g.w, box.w)
+  g.h = math.min(g.h, box.h)
+  g.x = math.max(box.x, math.min(g.x, box.x + box.w - g.w))
+  g.y = math.max(box.y, math.min(g.y, box.y + box.h - g.h))
+  tree_place_client(t, g, box, area, a)
+end
+
 local function tree_solve_render(st, n, req, box, live, geom, area)
   if n.leaf then
     local a = n.leaf
     st.rects[a] = box
     local t = live[a]
-    if t then
-      local g = sane_geom(geom[a], area)
-      local ps = st.pseudo and st.pseudo[a]
-      if ps and ps.w > 0 and ps.h > 0 and ps.w >= collapse_floor() and ps.h >= collapse_floor() then
-        -- Pseudo box: a fixed client size centered in the compartment.
-        local cw = math.min(ps.w, math.max(1, box.w - 2 * SEAM))
-        local ch = math.min(ps.h, math.max(1, box.h - 2 * SEAM))
-        tree_place_client(t, {
-          x = box.x + math.floor((box.w - cw) / 2),
-          y = box.y + math.floor((box.h - ch) / 2),
-          w = cw, h = ch,
-        }, box, area, a)
-      elseif g then tree_place_client(t, g, box, area, a)
-      else tree_place_client(t, box, box, area, a) end
-    end
+    if t then tree_leaf_place(st, t, a, box, area, geom, req.focused) end
     return
   end
   -- Collapse contract (do NOT change to proportional sharing): every
@@ -1394,21 +1411,7 @@ local function tree_render(st, n, box, live, geom, area, minimum)
     local a = n.leaf
     st.rects[a] = box
     local t = live[a]
-    if t then
-      local g = sane_geom(geom[a], area)
-      local ps = st.pseudo and st.pseudo[a]
-      if ps and ps.w > 0 and ps.h > 0 and ps.w >= collapse_floor() and ps.h >= collapse_floor() then
-        -- Pseudo box: a fixed client size centered in the compartment.
-        local cw = math.min(ps.w, math.max(1, box.w - 2 * SEAM))
-        local ch = math.min(ps.h, math.max(1, box.h - 2 * SEAM))
-        tree_place_client(t, {
-          x = box.x + math.floor((box.w - cw) / 2),
-          y = box.y + math.floor((box.h - ch) / 2),
-          w = cw, h = ch,
-        }, box, area, a)
-      elseif g then tree_place_client(t, g, box, area, a)
-      else tree_place_client(t, box, box, area, a) end
-    end
+    if t then tree_leaf_place(st, t, a, box, area, geom, false) end
     return
   end
   local dir = minimum.dir

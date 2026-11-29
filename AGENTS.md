@@ -62,7 +62,12 @@ EVERY non-focused subtree at its collapse minimum (`collapseSize` +
 border/gap pads) and free-fills the focused subtree with the remainder —
 the same "siblings pinned to collapseSize" rule the dwindle path uses.
 Demand sizes only contribute each leaf's minimum and focused flag; a
-large non-focused demand is deliberately ignored. This was once "fixed"
+large non-focused demand is deliberately ignored. The same contract
+applies inside `tree_leaf_place`: the focused leaf always fills its
+solved box (geom overrides are bypassed for it), and any leaf's geom
+rect is clamped INTO the box — a stale exact rect must never leave the
+focused window under-expanded with empty margins, nor pop a collapsed
+leaf out of its cell. This was once "fixed"
 into demand-proportional splits (siblings kept ~40% shares) and the
 user rejected it: non-focused windows must ALWAYS be slivers at the
 collapse size, focus switches collapse the old leaf and expand the new

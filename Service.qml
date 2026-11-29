@@ -23,7 +23,22 @@ Item {
     : homeDirectory + "/.config/omarchy/plugins/zumico.focus-now"
 
   property var rawConfig: ({})
-  readonly property var config: Model.normalizeConfig(rawConfig)
+  // `uninstalling` forces the whole service to read config as disabled:
+  // deleting focus-now.json would otherwise reload rawConfig to defaults
+  // (enabled=true) and resume management before `omarchy plugin remove`
+  // unloads us — re-arming bridges after the cleanup reload and mangling
+  // managed windows via dwindle applies with no lua provider present.
+  property bool uninstalling: false
+  readonly property var config: {
+    var c = Model.normalizeConfig(rawConfig)
+    if (root.uninstalling) {
+      c.enabled = false
+      c.hoverFocus = false
+      c.expandMode = "off"
+      c.groups.enabled = false
+    }
+    return c
+  }
   property bool configLoaded: false
   property bool destroyed: false
   property bool ipcOwner: false
@@ -650,7 +665,7 @@ Item {
   // state. `omarchy plugin remove` then only deletes the plugin dir.
   function uninstallFlatLayout() {
     flatLayoutInstallProc.command = ["/usr/bin/bash", "-c",
-      'sleep 0.5; ' +
+      'sleep 1; ' +
       'cfg="$HOME/.config/hypr/hyprland.lua"; ' +
       'python3 - "$cfg" <<\'PYEOF\'\n' +
       'import re, sys\n' +
@@ -893,7 +908,7 @@ Item {
   }
 
   function startAction() {
-    if (!root.ipcOwner) return
+    if (root.uninstalling || !root.ipcOwner) return
     if (Date.now() < root.expandHoldUntil) {
       if (root.pendingAddress) root.heldAddress = root.pendingAddress
       root.pendingAddress = ""
@@ -1657,10 +1672,12 @@ Item {
     // every file the plugin ever wrote so `omarchy plugin remove` only has
     // to delete the plugin dir. Leaves zero trace in user config files.
     function uninstall(): string {
-      // Groups-off first so syncGroupLook restores the saved groupbar
-      // options (config stays enabled=true otherwise and the suppression
-      // would linger after removal); disable then restores managed windows
-      // and drops the bridges; cleanup removes every file the plugin wrote.
+      // The flag lands synchronously so every event/timer/debounce path
+      // reads config as disabled from here on — including the config
+      // reload the rm below triggers. Groups-off restores the saved
+      // groupbar options, disable restores managed windows and drops the
+      // bridges, then cleanup removes every file the plugin wrote.
+      root.uninstalling = true
       root.setGroupsEnabled(false)
       root.setEnabled(false)
       root.clearManagedWindow(true)

@@ -55,12 +55,24 @@ workspaces.
 
 The apply contract is the **`sizes`** verb (`sizes a:w,h ...`): apply.js
 runs the same `Model.layoutTargets` planner as dwindle (which emits
-per-window sizes, not positions) and the layout solves node ratios in
-closed form — h-nodes demand Σkid widths / max heights, v-nodes vice
-versa, ratio = kid0's share of the pair. Unlisted windows keep their
-rendered size; oversubscribed demands scale uniformly. Solved ratios
-persist into the tree (serialized as `t` lines in the state file), so
-the arrangement survives `hyprctl reload`.
+per-window sizes, not positions).
+
+**Collapse contract — do not regress:** `tree_solve_render` renders
+EVERY non-focused subtree at its collapse minimum (`collapseSize` +
+border/gap pads) and free-fills the focused subtree with the remainder —
+the same "siblings pinned to collapseSize" rule the dwindle path uses.
+Demand sizes only contribute each leaf's minimum and focused flag; a
+large non-focused demand is deliberately ignored. This was once "fixed"
+into demand-proportional splits (siblings kept ~40% shares) and the
+user rejected it: non-focused windows must ALWAYS be slivers at the
+collapse size, focus switches collapse the old leaf and expand the new
+one. If every window renders as a big square-ish panel instead, the
+cause is `sizes`/`geom` emits being dropped (e.g. the hover-release
+freeze — see `verb_frozen`) leaving the resting 50/50 ratios, NOT the
+split math. Oversubscribed minimums fall back to `tree_grid_render`.
+Node ratios are never mutated by the overlay; they persist into the
+tree (serialized as `t` lines in the state file) so the resting
+arrangement survives `hyprctl reload`.
 
 Deployment caveat: the service copies `columns.lua` from the plugin dir
 to `~/.config/hypr/focus-now-columns.lua` on start — edits to the

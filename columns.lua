@@ -1166,9 +1166,11 @@ end
 -- inserts made it, and expansion rides on top.
 --
 -- An h-node demands the sum of its kids' widths and the max of their
--- heights, a v-node vice-versa; kid0's ratio is its share of the pair.
--- Oversubscribed demands scale down uniformly — every leaf still lands
--- on a positive box.
+-- heights, a v-node vice-versa. The split itself follows the collapse
+-- contract: the focused subtree free-fills, every non-focused subtree
+-- renders at its collapse minimum — demand magnitudes are only carried
+-- through min/focused, never shared proportionally. Oversubscribed
+-- minimums bail out to tree_grid_render.
 local function tree_minimum(n, area, edges)
   edges = edges or { left = true, right = true, top = true, bottom = true }
   if n.leaf then
@@ -1308,23 +1310,26 @@ local function tree_solve_render(st, n, req, box, live, geom, area)
     end
     return
   end
-  -- Split by demand share, floored: an apply plan (focused 899 vs siblings
-  -- 599) lands at its configured ratio instead of the focused leaf always
-  -- eating everything but the sibling floors.
+  -- Collapse contract (do NOT change to proportional sharing): every
+  -- non-focused subtree renders at its collapse minimum and the focused
+  -- subtree free-fills the remainder -- identical to the dwindle path's
+  -- "siblings pinned to collapseSize" rule. Demand sizes only matter
+  -- through each leaf's min/focused flag; a large non-focused demand is
+  -- deliberately ignored. When neither side is focused the subtree with
+  -- the bigger cross-axis minimum keeps the remainder so grouped bars
+  -- stay legible.
   if req._dir == "h" then
-    local total = math.max(1, req._r0.w + req._r1.w)
-    local w0 = math.max(req._r0.minW, math.min(box.w - req._r1.minW,
-      math.floor(box.w * req._r0.w / total + 0.5)))
+    local first = req._r0.focused or (not req._r1.focused and req._r0.minH >= req._r1.minH)
+    local w0 = first and box.w - req._r1.minW or req._r0.minW
     assert(w0 >= req._r0.minW and box.w - w0 >= req._r1.minW, "focus-now: subtree cannot fit collapseSize")
     tree_solve_render(st, n.kids[1], req._r0, { x = box.x, y = box.y, w = w0, h = box.h }, live, geom, area)
     tree_solve_render(st, n.kids[2], req._r1, { x = box.x + w0, y = box.y, w = math.max(1, box.w - w0), h = box.h }, live, geom, area)
   else
-    local total = math.max(1, req._r0.h + req._r1.h)
-    local h0 = math.max(req._r0.minH, math.min(box.h - req._r1.minH,
-      math.floor(box.h * req._r0.h / total + 0.5)))
+    local first = req._r0.focused or (not req._r1.focused and req._r0.minW >= req._r1.minW)
+    local h0 = first and box.h - req._r1.minH or req._r0.minH
     assert(h0 >= req._r0.minH and box.h - h0 >= req._r1.minH, "focus-now: subtree cannot fit collapseSize")
     tree_solve_render(st, n.kids[1], req._r0, { x = box.x, y = box.y, w = box.w, h = h0 }, live, geom, area)
-    tree_solve_render(st, n.kids[2], req._r1, { x = box.x, y = box.y + h0, w = box.w, h = math.max(1, box.h - h0) }, live, geom, area)
+    tree_solve_render(st, n.kids[2], req._r1, { x = box.x, y = box.y + h0, w = box.w, h = box.h - h0 }, live, geom, area)
   end
 end
 

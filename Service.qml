@@ -1569,6 +1569,15 @@ Item {
               cleared[String(result.address)] = false
               root.coverStates = cleared
             }
+            // A cover released by the apply (pop/pin takeover, mode exit)
+            // must drop managed tracking too — a stale true makes every
+            // later float toggle on that window misfire the user-release
+            // hold.
+            if (root.managedFullscreenAddrs[String(result.address)]) {
+              var dropped = root.managedFullscreenAddrs
+              dropped[String(result.address)] = false
+              root.managedFullscreenAddrs = dropped
+            }
           }
           root.startFloatingHoverMonitor()
           // An apply can exit with a workspace still mid-repair (cooldowns

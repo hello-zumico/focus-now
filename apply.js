@@ -243,13 +243,28 @@ function allowManagedMode(target, clients) {
 }
 
 function applyFullscreenMode(target) {
+  const covered = target ? Model.managedFullscreenModeOf(target) : ""
+  // Pop/pin is a user takeover and a hard boundary. The pop script toggles
+  // float and pins, assuming pop-out targets are tiled and pop-back targets
+  // are floating — covering anywhere in that cycle makes the toggle fight
+  // the plugin (pop-out unfurls the cover, then pin/+pop land mid-state and
+  // the window ends floating with no marker). Withdraw the cover tags —
+  // never the float or pin, which the pop script owns — and leave it alone.
+  if (target && (target.pinned || Model.hasTag(target, "pop") || Model.hasTag(target, "popup"))) {
+    // Always run the release: it strips cover tags and self-heals partial
+    // pop states (a tiled pop refloats, an unpinned pop re-pins) — the
+    // service's own release probe can strip the cover tag first and leave
+    // either residue behind.
+    lua(Model.stripCoverTagsEval(requestedAddress))
+    emit("")
+    return
+  }
   // An already-covered window re-covers (idempotent: same rect, tag already
   // set). An UNMANAGED float is left at the user's own rect: covering it
   // would re-tile it on clear (stealing the float), and hover-expanding it
   // produced managed-floating state that no marker identified — a float the
   // plugin secretly owned. Floats stay the user's; only tiled windows get
   // covered.
-  const covered = target ? Model.managedFullscreenModeOf(target) : ""
   if (target && target.floating && !covered) {
     emit("")
     return

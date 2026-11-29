@@ -1067,6 +1067,27 @@ function clearManagedFullscreenEval(address, mode) {
     'end'
 }
 
+// Withdraw cover ownership without stealing the pop: the pop script
+// (omarchy-hyprland-window-pop) toggles float and pins, assuming pop-out
+// targets are tiled — on a cover the toggle unfurls the float first, and
+// pin/+pop land on a tiled window (pin can't even survive on a tile, so
+// the signature is just pop tag + not floating). Strip the cover tags and
+// re-float so the window ends as the pop the user asked for.
+function stripCoverTagsEval(address) {
+  return 'local w = nil; for _, c in ipairs(hl.get_windows()) do ' +
+    'if c.address == "' + String(address) + '" then w = c break end end; ' +
+    'if w then ' +
+    'if w.fullscreen ~= 0 then hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, window = "address:" .. w.address })) end; ' +
+    'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:" .. w.address, tag = "-focus-now-fs" })); ' +
+    'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:" .. w.address, tag = "-focus-now-max" })); ' +
+    'local popped = false; for _, t in ipairs(w.tags or {}) do if t == "pop" then popped = true end end; ' +
+    'if popped then ' +
+    'if not w.floating then hl.dispatch(hl.dsp.window.float({ window = "address:" .. w.address, action = "on" })) end; ' +
+    'if not w.pinned then hl.dispatch(hl.dsp.window.pin({ window = "address:" .. w.address })) end ' +
+    'end ' +
+    'end'
+}
+
 function clearOtherFullscreenEval(address) {
   return 'local target = nil; for _, w in ipairs(hl.get_windows()) do ' +
     'if w.address == "' + String(address) + '" then target = w break end end; ' +
@@ -1216,6 +1237,7 @@ if (typeof module !== "undefined") {
     clearAllManagedFullscreenEval: clearAllManagedFullscreenEval,
     clearManagedWindowEval: clearManagedWindowEval,
     clearOtherFullscreenEval: clearOtherFullscreenEval,
+    stripCoverTagsEval: stripCoverTagsEval,
     setManagedFullscreenEval: setManagedFullscreenEval
   }
 }

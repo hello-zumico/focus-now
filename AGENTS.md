@@ -365,3 +365,9 @@ detected and left alone.
   managed-floating state (invisible ownership, no marker). Only tiled
   windows get covered; the floating-share expansion remains opt-in via
   `includeFloating` in other modes.
+- Pop/pin is a hard user boundary in fullscreen mode: `pinned` or a
+  `pop`/`popup` tag releases the cover via `stripCoverTagsEval` (tags and
+  stale fs only — never the float or pin, which the pop script owns).
+  `omarchy-hyprland-window-pop` toggles float assuming pop-out targets are
+  tiled and pop-back targets are floating; covering a window mid-cycle
+  makes the toggle unfloat the cover and lands pin/+pop on a tiled window.

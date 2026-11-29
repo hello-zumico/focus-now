@@ -496,6 +496,43 @@ test("fullscreen mode leaves an unmanaged floating window at the user's rect", t
   assert.deepEqual(result.state.clients[0].size, [640, 400])
 })
 
+test("fullscreen mode releases a popped window without stealing its float", t => {
+  // SUPER+O pins and +pops — a hard user boundary. The cover tags withdraw
+  // (no more borderless unknown state) but the float and pin are the pop
+  // script's to manage.
+  const a = win("a", 0, 0, 1000, 800, { floating: true, pinned: true, tags: ["pop", "focus-now-fs"] })
+  const fx = fixture(t, workspaceState([a]))
+  const result = runApply(fx, applyArgs(fx, "a", "", "", "fullscreen"))
+  assert.equal(result.stdout, '{"address":"a","managed":""}')
+  assert.deepEqual(result.state.clients[0].tags, ["pop"])
+  assert.equal(result.state.clients[0].floating, true)
+})
+
+test("fullscreen mode restores a failed pop to floating", t => {
+  // SUPER+O on a covered window unfurls the float first, leaving a tiled,
+  // pinned, still-fs-tagged window — the failed pop. Strip the stale tag
+  // and re-float so it lands as the pop the user asked for.
+  const a = win("a", 0, 0, 1000, 800, { pinned: true, tags: ["pop", "focus-now-fs"] })
+  const fx = fixture(t, workspaceState([a]))
+  const result = runApply(fx, applyArgs(fx, "a", "", "", "fullscreen"))
+  assert.equal(result.stdout, '{"address":"a","managed":""}')
+  assert.deepEqual(result.state.clients[0].tags, ["pop"])
+  // The refloat dispatch resolves its window lua-side (concatenated
+  // address) — assert the eval carries the guarded pop restore.
+  assert.match(result.log, /if popped then/)
+})
+
+test("fullscreen mode re-floats a failed pop whose cover tag was already stripped", t => {
+  // The service's release probe can beat the apply to the tag strip: the
+  // residue is a tiled window carrying only the pop tag (pin can't survive
+  // on a tile). The release eval must still run to re-float it.
+  const a = win("a", 0, 0, 1000, 800, { tags: ["pop"] })
+  const fx = fixture(t, workspaceState([a]))
+  const result = runApply(fx, applyArgs(fx, "a", "", "", "fullscreen"))
+  assert.equal(result.stdout, '{"address":"a","managed":""}')
+  assert.match(result.log, /if popped then/)
+})
+
 test("fullscreen mode upgrades a managed maximized window without toggling", t => {
   const a = win("a", 0, 40, 1000, 760, { floating: true, tags: ["focus-now-max"] })
   const fx = fixture(t, workspaceState([a]))

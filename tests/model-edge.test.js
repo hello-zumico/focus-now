@@ -372,3 +372,33 @@ test("popup normalization defaults off and normalizes the pop border color", () 
   assert.deepEqual(M.normalizeConfig({ popup: { onOpen: true, color: "#ff5555" } }).popup,
     { onOpen: true, color: "#ff5555" })
 })
+
+test("per-workspace floating multipliers override the globals per field", () => {
+  const cols = M.normalizeColumns({
+    "2": { enabled: true, base: "floating", floating: { widthMultiplier: 0.6 } },
+    "3": { enabled: true, base: "dwindle" }
+  })
+  assert.deepEqual(cols["2"].floating, { widthMultiplier: 0.6 })
+  assert.equal("floating" in cols["3"], false)
+
+  const cfg = { widthMultiplier: 0.85, heightMultiplier: 0.9, columns: cols }
+  assert.deepEqual(M.floatingMultipliers("2", cfg), { widthMultiplier: 0.6, heightMultiplier: 0.9 })
+  assert.deepEqual(M.floatingMultipliers("3", cfg), { widthMultiplier: 0.85, heightMultiplier: 0.9 })
+  assert.deepEqual(M.floatingMultipliers("missing", cfg), { widthMultiplier: 0.85, heightMultiplier: 0.9 })
+  assert.deepEqual(M.floatingMultipliers("", cfg), { widthMultiplier: 0.85, heightMultiplier: 0.9 })
+})
+
+test("floatingTarget applies the workspace share when one is configured", () => {
+  const focused = meta(win("float", 950, 700, 80, 40, { floating: true }))
+  const monitors = M.parseMonitors(JSON.stringify([
+    { id: 0, x: 0, y: 0, width: 1000, height: 800, scale: 1, reserved: [0, 0, 0, 0], focused: true }
+  ]))
+  const cfg = {
+    widthMultiplier: 0.85, heightMultiplier: 0.85,
+    columns: M.normalizeColumns({ "1": { enabled: true, base: "floating", floating: { widthMultiplier: 0.5, heightMultiplier: 0.25 } } })
+  }
+  const per = M.floatingTarget(focused, monitors, cfg, "1")
+  assert.deepEqual({ w: per.w, h: per.h }, { w: 500, h: 200 })
+  const fallback = M.floatingTarget(focused, monitors, cfg, "9")
+  assert.deepEqual({ w: fallback.w, h: fallback.h }, { w: 850, h: 680 })
+})

@@ -153,7 +153,18 @@ Item {
     }, null, 2) + "\n")
   }
 
-  function setEnabled(value) { saveConfig({ enabled: !!value }) }
+  // The lua module reads `enabled` only at load — without a reload the
+  // general.layout claim and every workspace rule stay in the running state,
+  // leaving workspaces on dormant lua layouts (no expansion, no binds). The
+  // reload re-runs the module: enabled re-claims the layouts, disabled
+  // releases them all back to file config and omarchy saved modes.
+  function setEnabled(value) {
+    saveConfig({ enabled: !!value })
+    if (!root.ipcOwner) return
+    enabledReloadProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "reload"]
+    enabledReloadProc.running = false
+    enabledReloadProc.running = true
+  }
   function setHoverFocus(value) { saveConfig({ hoverFocus: !!value }) }
   function setStickyFullscreen(value) { saveConfig({ stickyFullscreen: !!value }) }
   function setMouseRefocus(value) { saveConfig({ mouseRefocus: !!value }) }
@@ -381,6 +392,29 @@ Item {
     workspaceRuleEval(String(name), on ? workspaceDesiredLayout(name) : "release")
   }
 
+  // Per-workspace floating expansion share, written by the panel's Floating
+  // section (visible when the base is floating). Unset fields fall back to
+  // the global multipliers at apply time.
+  function setWorkspaceFloat(name, axis, value) {
+    var cols = Object.assign({}, (rawConfig && rawConfig.columns) || {})
+    var entry = workspaceColumnsEntry(name)
+    var fl = Object.assign({}, entry.floating || {})
+    if (axis === "width") fl.widthMultiplier = Model.nearestMultiplier(value, 0.85)
+    else fl.heightMultiplier = Model.nearestMultiplier(value, 0.85)
+    entry.floating = fl
+    cols[String(name)] = entry
+    saveConfig({ columns: cols })
+  }
+
+  function stepWorkspaceFloat(name, axis, direction) {
+    var entry = workspaceColumnsEntry(name)
+    var fl = entry.floating || {}
+    var current = axis === "width"
+      ? (Number.isFinite(fl.widthMultiplier) ? fl.widthMultiplier : config.widthMultiplier)
+      : (Number.isFinite(fl.heightMultiplier) ? fl.heightMultiplier : config.heightMultiplier)
+    setWorkspaceFloat(name, axis, Model.stepMultiplier(current, direction))
+  }
+
   // Base pick from the panel's Tiling|Scrolling|Floating chips. The base is
   // what the workspace returns to when the overlay is Mix, and for numeric
   // workspaces it is persisted as an omarchy saved-mode file — same format
@@ -593,7 +627,10 @@ Item {
                                : (e.enabled ? "columns" : "mix")
       var base = ("base" in e) ? (e.base === "scrolling" || e.base === "floating" ? e.base : "dwindle")
                                : "dwindle"
-      rows.push({ name: n, special: /^special:/.test(n), enabled: enabled, open: e.open || "horizontal", base: base, mode: mode })
+      var fl = e.floating && typeof e.floating === "object" ? e.floating : {}
+      rows.push({ name: n, special: /^special:/.test(n), enabled: enabled, open: e.open || "horizontal", base: base, mode: mode,
+        floatW: Number.isFinite(fl.widthMultiplier) ? fl.widthMultiplier : (config.widthMultiplier || 0.85),
+        floatH: Number.isFinite(fl.heightMultiplier) ? fl.heightMultiplier : (config.heightMultiplier || 0.85) })
     }
     return rows
   }
@@ -1150,6 +1187,10 @@ Item {
 
   Process {
     id: workspaceBaseProc
+  }
+
+  Process {
+    id: enabledReloadProc
   }
 
   Process {

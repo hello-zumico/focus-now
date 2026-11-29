@@ -35,6 +35,10 @@ Allowed multipliers: `0.25`, `0.33`, `0.40`, `0.50`, `0.60`, `0.67`, `0.75`, `0.
 
 The provider installs itself: the service copies `columns.lua` to `~/.config/hypr/focus-now-columns.lua` and adds a marked `pcall(require, "hypr.focus-now-columns")` block to `hyprland.lua` on first start — Hyprland's lua state resets on every config load, so nothing installed via `hyprctl eval` could survive a reload. Workspaces toggled in the panel get `hl.workspace_rule({ workspace = name, layout = "lua:columns" | "lua:rows" })` applied live.
 
+While enabled, the provider also claims `general.layout = "lua:columns"` globally — **every managed workspace runs a lua layout by default**, not just ones you configured. Non-lua layouts appear only where you opt out: a workspace preset set to Scrolling or Floating runs omarchy's native mode instead, and a preset switched off releases the workspace to omarchy's saved mode files (dwindle by default). Disabling the plugin reloads Hyprland so the module drops every claim — workspaces fall back to file config and omarchy saved modes.
+
+Each `columns` entry can also carry `floating: { widthMultiplier, heightMultiplier }` — the share of the work area a hovered floating window grows to on that workspace (shown in the panel when the workspace's base is Floating). Fields left unset follow the global multipliers.
+
 Key handling is translated inside the provider, so the stock Omarchy bindings keep working on flat workspaces with no user-side changes: `SUPER + J` toggles a window between its own slot and a neighboring stack (`togglesplit` reaches `layout_msg` and is aliased to `togglestack`), `SUPER + SHIFT + arrows` reorder slots and stack members via the `move` verb (the swap dispatcher never reaches lua layouts, so these keys are rebound and fall back to `window.swap` on other layouts), and the `SUPER + code:20/21` resize families (±100/±25/±300 on x and y) emit the `resize` verb. Known gaps on flat workspaces: `SUPER + mouse` drag/resize has no flat equivalent, `SUPER + P` pseudo is dwindle-only, and `SUPER + L` cycles a workspace onto a stock layout until the next reload.
 
 ## Install

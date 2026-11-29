@@ -95,6 +95,25 @@ config writes jitter the pass; `animate=off` instead disables the
 `windowsMove` leaf persistently (tracked as `-1` in
 `/tmp/focus-now-animspeed`, reverted by the animSpeed revert path).
 
+## enable/disable is reload-backed; floating share is per-workspace
+
+`opts_enabled` is read by the lua module only at load, so `setEnabled`
+triggers `hyprctl reload` after the config write — disabled drops the
+`general.layout` claim, every workspace rule, and the binds (dormant
+claims without the reload leave workspaces frozen on lua layouts with no
+expansion); enabled re-claims. The same mechanism already survives user
+reloads via the `config.reloaded` re-arm handlers.
+
+Floating expansion share is per-workspace: `columns.<ws>.floating =
+{ widthMultiplier, heightMultiplier }` (panel shows the section when
+`base=floating`; unset fields fall back to the global multipliers).
+`normalizeColumns` only persists set fields — absent `floating` means
+"follow globals", and a test asserts the key stays absent when unset.
+`floatingTarget(focused, monitors, cfg, wsName)` resolves through
+`floatingMultipliers`; apply.js passes the hovered window's workspace
+name and loads `columns` from `focus-now.json` itself (options argv only
+carries the globals).
+
 ## base/mode config invariant
 
 `columns.<ws>.base` wins over `mode` in the desired-layout computation —

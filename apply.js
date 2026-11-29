@@ -246,10 +246,26 @@ function hoveredWindow() {
   return null
 }
 
+let cachedColumnsCfg = null
+function columnsCfg() {
+  if (cachedColumnsCfg) return cachedColumnsCfg
+  try {
+    const cfg = JSON.parse(fs.readFileSync(
+      (process.env.HOME || "") + "/.config/omarchy/focus-now.json", "utf8"))
+    cachedColumnsCfg = (cfg && typeof cfg.columns === "object" && cfg.columns) || {}
+  } catch (_) {
+    cachedColumnsCfg = {}
+  }
+  return cachedColumnsCfg
+}
+
 function applyFloatingMode(target) {
   const hovered = hoveredWindow()
   if (!hovered) return false
-  const area = Model.floatingTarget(hovered.window, monitors(), options)
+  const rec = workspaceRecord(hovered.window)
+  const wsName = rec && rec.name ? String(rec.name) : ""
+  options.columns = columnsCfg()
+  const area = Model.floatingTarget(hovered.window, monitors(), options, wsName)
   const rectangle = Model.floatingPlacement(hovered.window, area, hovered.pointer)
   if (!rectangle) return false
   lua(Model.floatingResizeEval(requestedAddress, rectangle))

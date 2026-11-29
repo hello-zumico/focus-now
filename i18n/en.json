@@ -46,6 +46,8 @@
   "ws.tiling": "Tiling",
   "ws.scrolling": "Scrolling",
   "ws.floating": "Floating",
+  "ws.floating.section": "Floating expansion",
+  "ws.floating.hint": "Size a hovered floating window grows to on this workspace. Steps snap from 25% to 95%; unset values follow the global multipliers.",
   "ws.mix": "Mix",
   "ws.special": "Special workspaces",
   "tab.groups": "Groups",

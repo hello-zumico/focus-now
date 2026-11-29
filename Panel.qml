@@ -498,6 +498,8 @@ Panel {
             presetOn: root.activeWsRow ? root.activeWsRow.enabled : false
             base: root.activeWsRow ? root.activeWsRow.base : "dwindle"
             mode: root.activeWsRow ? root.activeWsRow.mode : "mix"
+            floatW: root.activeWsRow ? (root.activeWsRow.floatW || 0.85) : 0.85
+            floatH: root.activeWsRow ? (root.activeWsRow.floatH || 0.85) : 0.85
           }
         }
       }
@@ -659,6 +661,8 @@ Panel {
     property bool presetOn: false
     property string base: "dwindle"
     property string mode: "mix"
+    property real floatW: 0.85
+    property real floatH: 0.85
 
     width: parent ? parent.width : 0
     implicitHeight: wsCol.implicitHeight
@@ -718,6 +722,41 @@ Panel {
         onChanged: function(v) {
           if (root.service && wsRow.base === "dwindle")
             root.service.setWorkspaceLayout(wsRow.wsName, v)
+        }
+      }
+
+      // Floating expansion share for this workspace — only meaningful when
+      // the base hands the workspace to omarchy floating mode. Unset fields
+      // fall back to the global multipliers.
+      Column {
+        visible: wsRow.presetOn && wsRow.base === "floating"
+        width: parent.width
+        spacing: Style.space(6)
+
+        PanelSectionHeader {
+          text: strings.t("ws.floating.section")
+          foreground: root.bar.foreground
+          fontFamily: root.bar.fontFamily
+        }
+
+        StepperRow {
+          label: strings.t("row.width")
+          value: root.percent(wsRow.floatW)
+          onDecrease: if (root.service) root.service.stepWorkspaceFloat(wsRow.wsName, "width", -1)
+          onIncrease: if (root.service) root.service.stepWorkspaceFloat(wsRow.wsName, "width", 1)
+        }
+
+        StepperRow {
+          label: strings.t("row.height")
+          value: root.percent(wsRow.floatH)
+          onDecrease: if (root.service) root.service.stepWorkspaceFloat(wsRow.wsName, "height", -1)
+          onIncrease: if (root.service) root.service.stepWorkspaceFloat(wsRow.wsName, "height", 1)
+        }
+
+        Label {
+          width: parent.width
+          wrapMode: Text.WordWrap
+          text: strings.t("ws.floating.hint")
         }
       }
     }

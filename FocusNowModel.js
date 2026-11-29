@@ -103,10 +103,13 @@ function stepCollapseSize(value, direction) {
 
 // Per-workspace layout presets keyed by workspace name ("2",
 // "special:scratchpad"). Each entry: { enabled, open:"horizontal"|"vertical",
-// base:"dwindle"|"scrolling"|"floating", mode:"mix"|"columns"|"rows" }.
+// base:"dwindle"|"scrolling"|"floating", mode:"mix"|"columns"|"rows",
+// floating:{widthMultiplier?, heightMultiplier?} }.
 // `base` is the omarchy layout the workspace runs underneath; the mix/columns/
 // rows overlay only applies while base is dwindle — scrolling and floating
-// have no overlay.
+// have no overlay. `floating` holds the per-workspace expansion share used
+// when a floating window expands on that workspace; absent fields fall back
+// to the global multipliers.
 function normalizeColumns(source) {
   var result = {}
   if (!source || typeof source !== "object" || Array.isArray(source)) return result
@@ -115,7 +118,8 @@ function normalizeColumns(source) {
     var entry = source[name]
     if (!entry || typeof entry !== "object") continue
     var base = entry.base === "scrolling" || entry.base === "floating" ? entry.base : "dwindle"
-    result[name] = {
+    var fl = entry.floating && typeof entry.floating === "object" ? entry.floating : {}
+    var norm = {
       enabled: !!entry.enabled,
       open: entry.open === "vertical" ? "vertical" : "horizontal",
       base: base,
@@ -124,8 +128,27 @@ function normalizeColumns(source) {
       mode: entry.mode === "rows" || entry.mode === "columns" ? entry.mode
           : (entry.mode === "mix" || entry.mode === "off") ? "mix" : "columns"
     }
+    // Only persisted fields appear — an absent floating section falls back
+    // to the global multipliers at apply time.
+    var floating = {}
+    if (Number.isFinite(fl.widthMultiplier)) floating.widthMultiplier = nearestMultiplier(fl.widthMultiplier, 0.85)
+    if (Number.isFinite(fl.heightMultiplier)) floating.heightMultiplier = nearestMultiplier(fl.heightMultiplier, 0.85)
+    if (Object.keys(floating).length) norm.floating = floating
+    result[name] = norm
   }
   return result
+}
+
+// The expansion share a floating window grows to on a workspace: the
+// per-workspace override under columns.<ws>.floating, else the global
+// multipliers.
+function floatingMultipliers(wsName, cfg) {
+  var entry = cfg && cfg.columns && wsName ? cfg.columns[wsName] : null
+  var fl = entry && entry.floating && typeof entry.floating === "object" ? entry.floating : {}
+  return {
+    widthMultiplier: Number.isFinite(fl.widthMultiplier) ? fl.widthMultiplier : nearestMultiplier(cfg && cfg.widthMultiplier, 0.85),
+    heightMultiplier: Number.isFinite(fl.heightMultiplier) ? fl.heightMultiplier : nearestMultiplier(cfg && cfg.heightMultiplier, 0.85)
+  }
 }
 
 // Group-tab overlay options. Colors are stored as QML hex ("#rrggbb" or
@@ -737,16 +760,17 @@ function targetReached(win, target, tolerance) {
   return closeEnough(win.w, target.w) && closeEnough(win.h, target.h)
 }
 
-function floatingTarget(focused, monitors, cfg) {
+function floatingTarget(focused, monitors, cfg, wsName) {
   var monitor = monitorForWindow(focused, monitors)
   var area = monitor && monitor.wa
   if (!focused || !area || area.w <= 0 || area.h <= 0) return null
   var minimum = minDim(monitor, "x", cfg && cfg.collapseSize)
+  var mult = floatingMultipliers(wsName, cfg)
   return {
     x: area.x,
     y: area.y,
-    w: Math.max(minimum, Math.round(area.w * cfg.widthMultiplier)),
-    h: Math.max(minimum, Math.round(area.h * cfg.heightMultiplier)),
+    w: Math.max(minimum, Math.round(area.w * mult.widthMultiplier)),
+    h: Math.max(minimum, Math.round(area.h * mult.heightMultiplier)),
     wa: area
   }
 }
@@ -1043,6 +1067,7 @@ if (typeof module !== "undefined") {
     sameSize: sameSize,
     targetReached: targetReached,
     floatingTarget: floatingTarget,
+    floatingMultipliers: floatingMultipliers,
     floatingPlacement: floatingPlacement,
     managedFloatingMode: managedFloatingMode,
     parseManagedFloating: parseManagedFloating,

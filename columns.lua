@@ -439,7 +439,12 @@ local function live_addrs(ctx)
   local map, order = {}, {}
   for _, t in ipairs(ctx.targets) do
     local w = t.window
-    if w and w.address then
+    -- Floating windows stay out of the structure entirely: the layout owns
+    -- the rects of every target it places, so a kept float's external
+    -- resizes/moves (pop-out, floating rules, manual resize) are stomped
+    -- back into its cell on the next render. Pruned here, an unfloated
+    -- window re-enters through the normal not-inTree insert.
+    if w and w.address and not w.floating then
       map[w.address] = t
       grouped_addrs = grouped_addrs or {}
       -- Member count, not a boolean: a stacked groupbar reserves one strip
@@ -1205,7 +1210,7 @@ local function tree_reconcile(ctx, st, live)
   for _, t in ipairs(ctx.targets) do
     local w = t.window
     local a = w and w.address
-    if a and not inTree[a] then
+    if a and not inTree[a] and not w.floating then
       tree_insert(st, a, tree_focused(st, live, a))
       inTree[a] = true
       st.new_leaf_at = st.new_leaf_at or {}
@@ -2098,16 +2103,49 @@ local function tree_layout_active()
   return ok and ws and ws.tiled_layout == "lua:tree"
 end
 
+-- args.window arrives as a selector string ("address:0x…"), never the
+-- window object — resolve it so the float/workspace checks see the real
+-- target rather than the focused window's defaults.
+local function resolve_target_window(w)
+  if w == nil or w == "active" then
+    local ok, a = pcall(hl.get_active_window)
+    return ok and a or nil
+  end
+  if type(w) == "table" then return w end
+  -- Selectors arrive both as "address:0x…" and bare "0x…" (the omarchy
+  -- pop script passes the latter) — an unresolved selector must not fall
+  -- through to the active-workspace guess, it hijacks every resize.
+  local s = tostring(w)
+  local addr = s:match("address:(%S+)") or (s:match("^0x%x+$") and s)
+  if not addr then return nil end
+  for _, win in ipairs(hl.get_windows() or {}) do
+    if win.address == addr then return win end
+  end
+  return nil
+end
+
+-- The wrap only applies when the TARGET sits on a lua:tree workspace as a
+-- tiled leaf: floating targets (popped-out windows, omarchy floating-mode
+-- arranges) and targets on other layouts keep the real dispatcher.
+local function target_on_tree(w)
+  local win = resolve_target_window(w)
+  if not win then return tree_layout_active() end
+  if win.floating then return false end
+  local ws
+  if win.workspace then
+    local key = win.workspace.name or win.workspace.id
+    local ok, w2 = pcall(hl.get_workspace, tostring(key))
+    ws = ok and w2 or nil
+  end
+  return ws ~= nil and ws.tiled_layout == "lua:tree"
+end
+
 local function wrap_window_dsp(name, to_msg)
   local orig = hl.dsp.window[name]
   if not orig or hl.dsp.window["__tree_wrapped_" .. name] then return end
   hl.dsp.window["__tree_wrapped_" .. name] = orig
   hl.dsp.window[name] = function(args)
-    -- A floating target (omarchy's floating-mode arrange resizes every
-    -- window it just floated) keeps the real dispatcher — tree verbs on a
-    -- floating window would act on whatever leaf the active window is.
-    local w = args and args.window
-    if tree_layout_active() and not (w and w.floating) then
+    if target_on_tree(args and args.window) then
       local msg = to_msg(args)
       if msg then return hl.dsp.layout(msg) end
     end
@@ -2135,7 +2173,9 @@ end)
 -- pointer engine inside recalculate applies each resizeTarget's cursor
 -- delta to the grabbed ancestor splits.
 wrap_window_dsp("resize", function(args)
-  if args and (args.x or args.y) then
+  -- Only relative resizes map to a delta verb — an absolute x/y is a
+  -- target size, and misreading it as a delta silently delivers nothing.
+  if args and args.relative ~= false and (args.x or args.y) then
     return "resizepixel " .. tostring(args.x or 0) .. " " .. tostring(args.y or 0)
   end
 end)
@@ -2204,6 +2244,21 @@ hl.on("window.update_rules", function(window)
     local opened = fn_opened_at[address]
     if opened and os.time() - opened <= 8 then unfloat_popup(address) end
   end, { timeout = 80, type = "oneshot" })
+end)
+
+-- A focused pop stays above every unfocused window: pop-out raises once
+-- at pop time, but later renders and sibling focus raises can reorder it
+-- underneath. Re-raise whenever focus lands on it.
+hl.on("window.active", function(window)
+  if not (window and window.address) then return end
+  for _, tag in ipairs(window.tags or {}) do
+    if tag == "pop" then
+      hl.dispatch(hl.dsp.window.bring_to_top({
+        window = "address:" .. tostring(window.address),
+      }))
+      return
+    end
+  end
 end)
 
 -- Retro pass on load: windows that floated before this module came up

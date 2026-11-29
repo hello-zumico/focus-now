@@ -246,12 +246,14 @@ function hoveredWindow() {
   return null
 }
 
+const CONFIG_PATH = process.env.FOCUS_NOW_CONFIG ||
+  (process.env.HOME || "") + "/.config/omarchy/focus-now.json"
+
 let cachedColumnsCfg = null
 function columnsCfg() {
   if (cachedColumnsCfg) return cachedColumnsCfg
   try {
-    const cfg = JSON.parse(fs.readFileSync(
-      (process.env.HOME || "") + "/.config/omarchy/focus-now.json", "utf8"))
+    const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"))
     cachedColumnsCfg = (cfg && typeof cfg.columns === "object" && cfg.columns) || {}
   } catch (_) {
     cachedColumnsCfg = {}
@@ -259,14 +261,29 @@ function columnsCfg() {
   return cachedColumnsCfg
 }
 
+function floatingWorkspaceName(win) {
+  const rec = workspaceRecord(win)
+  return rec && rec.name ? String(rec.name) : ""
+}
+
 function applyFloatingMode(target) {
   const hovered = hoveredWindow()
   if (!hovered) return false
-  const rec = workspaceRecord(hovered.window)
-  const wsName = rec && rec.name ? String(rec.name) : ""
   options.columns = columnsCfg()
-  const area = Model.floatingTarget(hovered.window, monitors(), options, wsName)
+  const area = Model.floatingTarget(hovered.window, monitors(), options, floatingWorkspaceName(hovered.window))
   const rectangle = Model.floatingPlacement(hovered.window, area, hovered.pointer)
+  if (!rectangle) return false
+  lua(Model.floatingResizeEval(requestedAddress, rectangle))
+  return true
+}
+
+// Popped-out windows expand on focus alone — unlike includeFloating hover
+// expansion, the pop was an explicit opt into managed floating, so no
+// pointer-inside gate applies.
+function applyPopExpansion(current) {
+  options.columns = columnsCfg()
+  const area = Model.floatingTarget(current, monitors(), options, floatingWorkspaceName(current))
+  const rectangle = Model.floatingPlacement(current, area, cursor())
   if (!rectangle) return false
   lua(Model.floatingResizeEval(requestedAddress, rectangle))
   return true
@@ -697,7 +714,7 @@ function shellConfigPath() {
 // emitted lua:rows rule.
 function persistRowsMode(ws) {
   try {
-    const cfgPath = (process.env.HOME || "") + "/.config/omarchy/focus-now.json"
+    const cfgPath = CONFIG_PATH
     const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"))
     const cols = cfg.columns || (cfg.columns = {})
     const entry = cols[ws] || {}
@@ -2069,8 +2086,7 @@ function applyLuaColumns(initialClients, layout) {
   // since the native extents vacate it inside the box.
   const groupsCfg = (() => {
     try {
-      const cfg = JSON.parse(fs.readFileSync(
-        (process.env.HOME || "") + "/.config/omarchy/focus-now.json", "utf8"))
+      const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"))
       const g = cfg && typeof cfg.groups === "object" && cfg.groups || {}
       const side = ["top", "bottom", "left", "right"].includes(g.position) ? g.position : "top"
       return {
@@ -2613,6 +2629,17 @@ try {
   }
 
   const current = postClear[requestedAddress]
+  // A popped-out window (+pop: floating+pinned) is an explicit opt into
+  // managed floating, so the pin/pop exclusions in isActionable don't apply:
+  // focus expands it to the workspace's floating share and the emit arms the
+  // restore that shrinks it back when focus moves on.
+  if (current && current.floating && Model.hasTag(current, "pop")) {
+    const savedRectangle = previousAddress === requestedAddress ? Model.parseManagedFloating(previousMode) : null
+    const applied = applyPopExpansion(current)
+    trace("POP-EXPAND " + requestedAddress.slice(-6) + " " + JSON.stringify({ applied, w: current.w, h: current.h }))
+    emit(savedRectangle ? previousMode : (applied ? Model.managedFloatingMode(current) : ""))
+    process.exit(0)
+  }
   if (!Model.isActionable(current, includeFloating)) {
     trace("SKIP-NONACTIONABLE " + requestedAddress.slice(-6) + " " + JSON.stringify(current && {
       mapped: current.mapped, pinned: current.pinned, floating: current.floating,

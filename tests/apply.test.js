@@ -288,7 +288,10 @@ function runApply(fixture, args) {
       ...process.env,
       FOCUS_NOW_STATE: fixture.statePath,
       FOCUS_NOW_LOG: fixture.logPath,
-      FOCUS_NOW_DEBUG: ""
+      FOCUS_NOW_DEBUG: "",
+      // Isolates apply.js's per-workspace columns read from the real
+      // ~/.config/omarchy/focus-now.json.
+      FOCUS_NOW_CONFIG: path.join(fixture.statePath, "..", "config.json")
     }
   })
   assert.equal(result.status, 0, result.stderr)
@@ -339,15 +342,17 @@ test("a stale focused address exits without compositor side effects", t => {
   assert.equal(result.log, "")
 })
 
-test("a pop-tagged restored window is skipped until the wrapper finishes", t => {
-  const restoring = win("restoring", 0, 40, 500, 760, { tags: ["pop"], floating: true })
+test("a popped-out window expands to the floating share on focus", t => {
+  const popped = win("popped", 0, 40, 500, 760, { tags: ["pop"], floating: true, pinned: true, workspace: { id: 42, name: "42" } })
   const sibling = win("sibling", 500, 40, 500, 760)
-  const fx = fixture(t, workspaceState([restoring, sibling], { activewindow: restoring }))
-  const result = runApply(fx, applyArgs(fx, "restoring", "", "", "near", true))
-  assert.deepEqual(JSON.parse(result.stdout), { address: "restoring", managed: "" })
-  assert.match(result.log, /other\.fullscreen_client == 1/)
-  assert.doesNotMatch(result.log, /window\.resize|window\.move|movetoroot/)
-  assert.deepEqual(result.state.clients.find(w => w.address === "restoring").size, [500, 760])
+  const fx = fixture(t, workspaceState([popped, sibling], { activewindow: popped }))
+  const result = runApply(fx, applyArgs(fx, "popped"))
+  // Popped = managed floating: expands to the 0.85 share of the 1000x760
+  // work area and emits the pre-expansion rect so defocus restores it.
+  assert.deepEqual(JSON.parse(result.stdout), { address: "popped", managed: "floating:0:40:500:760" })
+  assert.match(result.log, /window\.resize/)
+  const client = result.state.clients.find(w => w.address === "popped")
+  assert.deepEqual(client.size, [850, 646])
 })
 
 test("a user-owned fullscreen state is preserved", t => {

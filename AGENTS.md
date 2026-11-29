@@ -84,6 +84,35 @@ to `~/.config/hypr/focus-now-columns.lua` on start — edits to the
 generated file are overwritten. Edit `columns.lua` in the repo and copy
 to BOTH the plugin dir and `~/.config/hypr/`.
 
+Floating windows are NOT layout targets: `live_addrs` and the
+`tree_reconcile` insert loop both skip `w.floating` — a floated window
+is pruned from the structure on the next recalc and an unfloated one
+re-enters via the normal insert. Keep it that way: the layout re-owns
+the rect of every target it keeps, so a kept float's external
+resizes/moves (pop-out, float rules, manual resize) get stomped back
+into its cell every render.
+
+`wrap_window_dsp` selector pitfalls (all bitten once): `args.window`
+arrives as a STRING, and in two forms — `"address:0x…"` and bare
+`"0x…"` (omarchy-hyprland-window-pop passes the latter). An unresolved
+selector used to fall back to the active-workspace check, hijacking
+the pop script's `window.resize` (no `relative` field → read as a
+delta → routed to `layout resizepixel` on a non-leaf → swallowed).
+`resolve_target_window` now accepts both forms; only a resolved,
+non-floating target on a lua:tree workspace may map to a tree verb.
+
+Focused pops stay on top via the `window.active` handler →
+`bring_to_top` (the pop script raises once at pop time, but later
+renders/focus raises can reorder it under siblings). Pop border comes
+from `popup.color` + the `focus-now-pop-border` windowrule (disabled
+when unset). Known limit: an app that declares itself non-resizable
+(e.g. devin-desktop ships `resizable:false`) gets its floating size
+clamped by the compositor — move works, resize no-ops; tiled placement
+ignores the hint. Classic `hyprctl dispatch <string>` is shimmed to
+`hl.dispatch(<string>)` — bare dispatcher names (`resizewindowpixel
+exact …`) are a lua parse error and silently never run; only
+`hl.dsp.*` expressions survive it.
+
 Render-path invariants: `place_cell`/`tree_place_client` dedupe on
 `placed_rects` — an identical re-placement (emit render after the focus
 render, re-emitted plan) is skipped because an equal-size configure still

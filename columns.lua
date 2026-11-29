@@ -274,6 +274,11 @@ local function column_opts()
     orientation = gblock:match('"orientation"%s*:%s*"vertical"') and "vertical" or "horizontal",
     height = tonumber(gblock:match('"height"%s*:%s*(%d+)')) or 26,
   }
+  local pblock = text:match('"popup"%s*:%s*(%b{})') or ""
+  opts_popup = {
+    on_open = pblock:match('"onOpen"%s*:%s*true') ~= nil,
+    color = pblock:match('"color"%s*:%s*"(#[0-9a-fA-F]+)"') or "",
+  }
   local block = text:match('"columns"%s*:%s*(%b{})')
   local out = {}
   if block then
@@ -302,6 +307,26 @@ local function ws_opts(name)
 end
 
 config_cache = column_opts()
+
+-- Popped-out (+pop) windows get a distinct border via a tag-matched rule.
+-- Tag matches re-evaluate on tag changes, so the color appears the moment
+-- pop_window_out tags and disappears on -pop — no per-window prop to undo.
+-- Always register: enabled=false clears the rule a previous config set.
+local function pop_border_color()
+  local c = opts_popup and opts_popup.color or ""
+  if c:sub(1, 1) ~= "#" then return nil end
+  return "rgba(" .. c:sub(2) .. (#c == 7 and "ff" or "") .. ")"
+end
+local function register_pop_rule()
+  local c = pop_border_color()
+  hl.window_rule({
+    name = "focus-now-pop-border",
+    match = { tag = "pop" },
+    border_color = c or "rgba(00000000)",
+    enabled = c ~= nil,
+  })
+end
+register_pop_rule()
 
 -- Columns are the default tiled layout; per-workspace rules can still pin
 -- specific workspaces (and the panel's off-toggle writes a dwindle rule, its
@@ -1824,6 +1849,10 @@ hl.on("config.reloaded", function()
   -- window-management binds after the stock ones land.
   hl.timer(function()
     if register_management_binds then register_management_binds() end
+    -- Rules registered by lua are dropped with the rest of the config; the
+    -- module top level doesn't re-run (package.loaded), so re-arm here.
+    column_opts()
+    register_pop_rule()
   end, { timeout = 100, type = "oneshot" })
 end)
 
@@ -2027,12 +2056,71 @@ register_management_binds()
 -- before moving it. Any other move there — a client's own xdg minimize
 -- request, a stray dispatch — gets bounced back to the workspace it left.
 local fn_last_ws = {}
-hl.on("window.open", function(window)
-  if window and window.address then
-    local ws = window.workspace
-    fn_last_ws[window.address] = ws and ws.name or nil
+local fn_opened_at = {}
+
+-- Popup-on-open: when the toggle is off, apps that open floating by their
+-- Omarchy rules (Steam, portals, the floating-window tag set) get tiled —
+-- a floating window hovers over everything and reads as a confusing popup.
+-- Skip windows the user popped out (+pop / mid-restore), floating-mode
+-- workspace members, and anything on a special workspace.
+local function unfloat_popup(address)
+  local window = hl.get_window("address:" .. tostring(address))
+  if not window or not window.floating then return end
+  local restore = rawget(_G, "focus_now_pop_restore")
+  if restore and restore[address] then return end
+  local ws = window.workspace
+  if ws and ws.name and ws.name:match("^special:") then return end
+  for _, tag in ipairs(window.tags or {}) do
+    if tag == "omarchy-floating-workspace" or tag == "pop" then return end
   end
+  hl.dispatch(hl.dsp.window.float({ window = "address:" .. tostring(address), action = "off" }))
+end
+
+local function popup_unfloat_allowed()
+  return opts_popup ~= nil and not opts_popup.on_open
+end
+
+hl.on("window.open", function(window)
+  if not (window and window.address) then return end
+  local ws = window.workspace
+  fn_last_ws[window.address] = ws and ws.name or nil
+  fn_opened_at[window.address] = os.time()
+  if not popup_unfloat_allowed() then return end
+  local address = window.address
+  unfloat_popup(address)
+  -- Some float/tag rules land a beat after open; catch stragglers once.
+  hl.timer(function()
+    if popup_unfloat_allowed() then unfloat_popup(address) end
+  end, { timeout = 150, type = "oneshot" })
 end)
+
+-- Floats can also arrive after open — a dialog-title rule tags
+-- +floating-window, the title settles, the tag drops, and the float stays
+-- (unmatching never reverts float). No float-change event exists, but any
+-- rule/tag/dispatch change re-evaluates rules and window.update_rules
+-- sweeps every client — each float lands alongside one of those sweeps.
+-- The open-time grace keeps the retile to fresh windows so a deliberate
+-- float minutes later still works; the defer lets pop_window_out's +pop
+-- tag land before the window is judged.
+hl.on("window.update_rules", function(window)
+  if not (window and window.address) then return end
+  local address = window.address
+  hl.timer(function()
+    if not popup_unfloat_allowed() then return end
+    local opened = fn_opened_at[address]
+    if opened and os.time() - opened <= 8 then unfloat_popup(address) end
+  end, { timeout = 80, type = "oneshot" })
+end)
+
+-- Retro pass on load: windows that floated before this module came up
+-- (or slipped every event path) get tiled once. Pops, floating-workspace
+-- members, and special workspaces are skipped inside unfloat_popup.
+hl.timer(function()
+  if not popup_unfloat_allowed() then return end
+  for _, w in ipairs(hl.get_windows() or {}) do
+    if w.address then unfloat_popup(w.address) end
+  end
+end, { timeout = 300, type = "oneshot" })
 hl.on("window.move_to_workspace", function(window, workspace)
   if not window or not window.address then return end
   local previous = fn_last_ws[window.address]

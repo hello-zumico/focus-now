@@ -296,6 +296,20 @@ Panel {
             onDecrease: if (root.service) root.service.stepAnimateSpeed(-1)
             onIncrease: if (root.service) root.service.stepAnimateSpeed(1)
           }
+
+          ToggleRow {
+            label: strings.t("behavior.popup")
+            hint: strings.t("behavior.popup.hint")
+            checked: root.cfg.popup.onOpen
+            onSwitched: if (root.service) root.service.setPopupOnOpen(!root.cfg.popup.onOpen)
+          }
+
+          ColorRow {
+            label: strings.t("behavior.popcolor")
+            hint: strings.t("behavior.popcolor.hint")
+            colorValue: root.cfg.popup.color !== "" ? root.cfg.popup.color : "#00000000"
+            onCommitted: function(v) { if (root.service) root.service.setPopupColor(v) }
+          }
         }
 
         Column {

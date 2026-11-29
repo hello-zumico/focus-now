@@ -356,3 +356,19 @@ test("group bars skip non-visible workspaces and malformed groups", () => {
   assert.deepEqual(M.groupBars("nope", mons), [])
   assert.deepEqual(M.groupBars([hidden], null), [])
 })
+
+test("popup normalization defaults off and normalizes the pop border color", () => {
+  assert.deepEqual(M.normalizePopup(undefined), { onOpen: false, color: "" })
+  assert.deepEqual(M.normalizePopup({}), { onOpen: false, color: "" })
+  assert.deepEqual(M.normalizePopup("nope"), { onOpen: false, color: "" })
+  // Explicit true only — an absent or false field tiles popup opens.
+  assert.deepEqual(M.normalizePopup({ onOpen: false }), { onOpen: false, color: "" })
+  assert.deepEqual(M.normalizePopup({ onOpen: true }), { onOpen: true, color: "" })
+  assert.deepEqual(M.normalizePopup({ color: "#FF5555" }), { onOpen: false, color: "#ff5555" })
+  assert.deepEqual(M.normalizePopup({ color: "rgba(33ccff80)" }), { onOpen: false, color: "#33ccff80" })
+  assert.deepEqual(M.normalizePopup({ color: "red" }), { onOpen: false, color: "" })
+  // normalizeConfig always returns the section so the panel can bind to it.
+  assert.deepEqual(M.normalizeConfig({}).popup, { onOpen: false, color: "" })
+  assert.deepEqual(M.normalizeConfig({ popup: { onOpen: true, color: "#ff5555" } }).popup,
+    { onOpen: true, color: "#ff5555" })
+})

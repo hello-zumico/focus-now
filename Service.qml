@@ -98,13 +98,14 @@ Item {
   // The config-load path sets rawConfig before configLoaded, so the first
   // group-look sync can run before its own guard is satisfied — re-run when
   // the flag lands.
-  onConfigLoadedChanged: if (configLoaded) syncGroupLook()
+  onConfigLoadedChanged: if (configLoaded) { syncGroupLook(); syncPopColor() }
 
   onConfigChanged: {
     if (!root.ipcOwner) return
     syncBins()
     syncBridges()
     syncGroupLook()
+    syncPopColor()
     if (!config.enabled) {
       root.clearManagedWindow()
       pendingAddress = ""
@@ -194,6 +195,26 @@ Item {
   function stepGroupsHeight(direction) {
     var h = config.groups.height
     setGroupsHeight(Math.max(16, Math.min(48, h + (direction > 0 ? 2 : -2))))
+  }
+
+  function setPopupOption(patch) {
+    var merged = Object.assign({}, (rawConfig && rawConfig.popup) || {}, patch || {})
+    saveConfig({ popup: merged })
+    syncPopColor()
+  }
+  function setPopupOnOpen(value) { setPopupOption({ onOpen: !!value }) }
+  function setPopupColor(value) { setPopupOption({ color: String(value || "") }) }
+
+  // Mirrors the tag-matched border rule columns.lua registers at load so a
+  // color edit applies without a compositor reload.
+  function syncPopColor() {
+    if (!root.ipcOwner || root.destroyed || !root.configLoaded) return
+    var c = Model.toHlColor(config.popup.color)
+    popColorProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "eval",
+      'hl.window_rule({name="focus-now-pop-border",match={tag="pop"},border_color="'
+      + (c || "rgba(00000000)") + '",enabled=' + (c ? "true" : "false") + '})']
+    popColorProc.running = false
+    popColorProc.running = true
   }
 
   // The overlay replaces the native groupbar's visuals but keeps its
@@ -595,6 +616,7 @@ Item {
     root.installFlatLayout()
     root.syncBridges()
     root.syncGroupLook()
+    root.syncPopColor()
     root.refreshWorkspaces()
   }
 
@@ -1117,6 +1139,10 @@ Item {
 
   Process {
     id: groupLookProc
+  }
+
+  Process {
+    id: popColorProc
   }
 
   // Snapshots the user's groupbar options before the first suppression

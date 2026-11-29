@@ -163,6 +163,18 @@ function normalizeGroups(source) {
   }
 }
 
+// Popup behavior: onOpen leaves apps' float-on-open rules alone (Steam,
+// portals); off tiles windows that open floating. color marks windows the
+// user popped out (+pop tag) with a distinct border via a tag-matched
+// border_color window rule.
+function normalizePopup(source) {
+  var src = source && typeof source === "object" && !Array.isArray(source) ? source : {}
+  return {
+    onOpen: src.onOpen === true,
+    color: normalizeColor(src.color, "")
+  }
+}
+
 // The color picker's saved slots: at most 10 normalized colors, first-seen
 // order wins on duplicates.
 function normalizeColorHistory(source) {
@@ -265,6 +277,7 @@ function normalizeConfig(raw) {
     collapseSize: normalizeCollapseSize(source.collapseSize),
     columns: normalizeColumns(source.columns),
     groups: normalizeGroups(source.groups),
+    popup: normalizePopup(source.popup),
     colorHistory: normalizeColorHistory(source.colorHistory),
     hoverDelay: normalizeHoverDelay(source.hoverDelay),
     fullscreenDelay: normalizeFullscreenDelay(source.fullscreenDelay),
@@ -1004,6 +1017,7 @@ if (typeof module !== "undefined") {
     stepCollapseSize: stepCollapseSize,
     normalizeColumns: normalizeColumns,
     normalizeGroups: normalizeGroups,
+    normalizePopup: normalizePopup,
     normalizeColorHistory: normalizeColorHistory,
     normalizeColor: normalizeColor,
     toHlColor: toHlColor,

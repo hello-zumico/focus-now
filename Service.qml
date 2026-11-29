@@ -1491,18 +1491,23 @@ Item {
 
   Process {
     id: ipcLockProc
-    command: ["/usr/bin/mkdir", root.serviceLockPath]
+    // The lock dir is keyed by our own pid, so a failed mkdir can only mean
+    // a stale leftover from a destroyed instance of this shell process (or a
+    // dead process that reused the pid) — always safe to reclaim first.
+    command: ["/usr/bin/sh", "-c",
+      "/usr/bin/rmdir " + root.serviceLockPath + " 2>/dev/null; /usr/bin/mkdir " + root.serviceLockPath]
     onExited: function(code) {
       if (!root || root.destroyed) return
-      if (code === 0) root.becomeIpcOwner()
+      if (code === 0) { root.ipcLockRetries = 0; root.becomeIpcOwner() }
       else ipcLockRetry.restart()
     }
   }
 
   // The previous instance's rmdir is detached and can land after this mkdir;
-  // losing that race leaves the service without an IPC target or any events
-  // until the next reload. A real second owner keeps failing the same way, so
-  // give up after a few seconds.
+  // losing that race leaves the service without an IPC target or any events.
+  // A real second owner keeps failing the same way, so after the fast burst
+  // the retry drops to a slow cadence and never gives up — keepLoaded means
+  // no reload will ever recreate a dead service, so it must heal itself.
   Timer {
     id: ipcLockRetry
     interval: 400
@@ -1510,7 +1515,10 @@ Item {
     onTriggered: {
       if (root.destroyed || root.ipcOwner) { running = false; return }
       ipcLockRetries += 1
-      if (ipcLockRetries > 15) { running = false; return }
+      if (ipcLockRetries === 15) {
+        interval = 4000
+        root.log("ipc lock still held after 6s; retrying slowly")
+      }
       ipcLockProc.running = false
       ipcLockProc.running = true
     }

@@ -441,7 +441,7 @@ test("all public IPC controls map to normalized service settings", () => {
   assert.match(source, /property string omarchyPath:/)
   assert.match(source, /property bool ipcOwner/)
   assert.match(source, /serviceLockPath/)
-  assert.match(source, /"\/usr\/bin\/mkdir", root\.serviceLockPath/)
+  assert.match(source, /rmdir " \+ root\.serviceLockPath \+ " 2>\/dev\/null; \/usr\/bin\/mkdir/)
   assert.match(ipc, /target: root\.ipcOwner \? "focus-now" : ""/)
   assert.match(ipc, /enabled: root\.ipcOwner/)
 

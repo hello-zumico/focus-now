@@ -75,7 +75,7 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Style.space(470))
+    contentWidth: panel.fittedContentWidth(Style.space(root.activeTab === "behavior" ? 920 : 470))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     content: PanelKeyCatcher {
@@ -250,9 +250,15 @@ Panel {
           }
         }
 
-        Column {
+        // The behavior tab has outgrown the screen-height cap, so it lays
+        // out in two side-by-side columns and the panel widens for it.
+        Row {
           visible: root.activeTab === "behavior"
           width: parent.width
+          spacing: Style.space(24)
+
+          Column {
+          width: (parent.width - Style.space(24)) / 2
           spacing: Style.space(10)
 
           StepperRow {
@@ -316,8 +322,11 @@ Panel {
             colorValue: root.cfg.popup.color !== "" ? root.cfg.popup.color : "#00000000"
             onCommitted: function(v) { if (root.service) root.service.setPopupColor(v) }
           }
+          }
 
-          PanelSeparator { foreground: root.bar.foreground }
+          Column {
+          width: (parent.width - Style.space(24)) / 2
+          spacing: Style.space(10)
 
           PanelSectionHeader {
             text: strings.t("section.blur")
@@ -372,6 +381,7 @@ Panel {
             value: root.cfg.transparency.opacity + " %"
             onDecrease: if (root.service) root.service.stepTransparencyOpacity(-1)
             onIncrease: if (root.service) root.service.stepTransparencyOpacity(1)
+          }
           }
         }
 

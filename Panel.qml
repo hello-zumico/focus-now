@@ -202,6 +202,8 @@ Panel {
             onIncrease: if (root.service) root.service.stepCollapseSize(1)
           }
 
+          PanelSeparator { foreground: root.bar.foreground }
+
           ToggleRow {
             label: strings.t("behavior.fullscreen")
             hint: strings.t("behavior.fullscreen.hint")
@@ -225,6 +227,8 @@ Panel {
             onDecrease: if (root.service) root.service.stepFullscreenDelay(-1)
             onIncrease: if (root.service) root.service.stepFullscreenDelay(1)
           }
+
+          PanelSeparator { foreground: root.bar.foreground }
 
           PanelSectionHeader {
             text: strings.t("section.floatingSize")

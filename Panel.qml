@@ -290,6 +290,8 @@ Panel {
             onIncrease: if (root.service) root.service.stepAnimateSpeed(1)
           }
 
+          PanelSeparator { foreground: root.bar.foreground }
+
           ToggleRow {
             label: strings.t("behavior.popup")
             hint: strings.t("behavior.popup.hint")

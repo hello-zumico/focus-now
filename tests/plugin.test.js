@@ -164,7 +164,7 @@ local function leaf(a) return {leaf=a} end
 local function node(d,a,b) return {dir=d, ratio=0.98, kids={a,b}} end
 local tree = node("h", node("h", leaf("a"), node("v",leaf("b"),leaf("c"))), leaf("d"))
 local area = {x=0,y=0,w=1200,h=800}
-local live, placed = {}, {}
+local live, placed, dims = {}, {}, {}
 local focused, exact = nil, false
 for _, a in ipairs({"a","b","c","d"}) do
   live[a] = {place=function(_,r)
@@ -172,11 +172,9 @@ for _, a in ipairs({"a","b","c","d"}) do
     local w = r.w - (r.x == 0 and EDGE or padding) - (r.x+r.w == area.w and EDGE or padding)
     local h = r.h - (r.y == 0 and EDGE or padding) - (r.y+r.h == area.h and EDGE or padding)
     assert(w >= opts_collapse and h >= opts_collapse, a.." below floor: "..w.."x"..h)
-    if exact and a ~= focused then
-      assert(w == opts_collapse or h == opts_collapse, a.." not collapsed exactly: "..w.."x"..h)
-    end
     assert(r.x >= 0 and r.y >= 0 and r.x+r.w <= area.w and r.y+r.h <= area.h)
     placed[a] = true
+    dims[a] = { w = w, h = h }
   end}
 end
 for _, floor in ipairs({32,64,96}) do
@@ -203,7 +201,7 @@ for _, floor in ipairs({32,64,96}) do
       for _, innerDir in ipairs({"h","v"}) do
         tree.dir, tree.kids[1].dir = rootDir, innerDir
         for _, a in ipairs({"a","b","c","d"}) do
-          focused, exact = a, true
+          focused = a
           local st = {rects={},pseudo={}}
           local sizes = {a={w=1000,h=750},b={w=1000,h=750},c={w=1000,h=750},d={w=1000,h=750}}
           local req = tree_req(st,tree,sizes,4,area,nil,focused)
@@ -213,6 +211,17 @@ for _, floor in ipairs({32,64,96}) do
     end
   end
 end
+-- The solve splits each pair by demand share, not focused-takes-all: a leaf
+-- demanding 900 against a sibling's 300 lands at ~3x its share, floored.
+opts_collapse, gap = 32, 5
+tree.dir, tree.kids[1].dir = "h", "h"
+dims = {}
+local st = {rects={},pseudo={}}
+local sizes = {a={w=900,h=750},b={w=300,h=750},c={w=300,h=750},d={w=300,h=750}}
+local req = tree_req(st,tree,sizes,4,area,nil,"a")
+tree_solve_render(st,tree,req,area,live,{},area)
+assert(dims.a.w > dims.b.w * 1.5, "focused leaf should out-size siblings by demand: a="..tostring(dims.a.w).." b="..tostring(dims.b.w))
+assert(dims.a.w < 1200 * 0.95, "focused leaf must not take the whole span: a="..tostring(dims.a.w))
 exact = false
 opts_collapse = 96
 area.w, gap = 180, 5

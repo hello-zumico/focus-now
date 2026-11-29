@@ -641,6 +641,38 @@ Item {
     flatLayoutInstallProc.running = true
   }
 
+  // Inverse of installFlatLayout — uninstall leaves the user's system
+  // exactly as if the plugin was never installed. Removes the marked
+  // require block from hyprland.lua (tolerating stray whitespace around
+  // it), the deployed provider, persisted layout state, the plugin's /tmp
+  // artifacts, and the settings file; the trailing reload drops every
+  // registered layout, rule, bind, and hl.config override with the lua
+  // state. `omarchy plugin remove` then only deletes the plugin dir.
+  function uninstallFlatLayout() {
+    flatLayoutInstallProc.command = ["/usr/bin/bash", "-c",
+      'sleep 0.5; ' +
+      'cfg="$HOME/.config/hypr/hyprland.lua"; ' +
+      'python3 - "$cfg" <<\'PYEOF\'\n' +
+      'import re, sys\n' +
+      'p = sys.argv[1]\n' +
+      's = open(p).read()\n' +
+      's = re.sub(r"\\n{0,2}-- Added by focus-now \\(zumico\\.focus-now\\)[^\\n]*\\npcall\\(require, ?[\'\\"]hypr\\.focus-now-columns[\'\\"]\\)\\n?", "\\n", s)\n' +
+      'open(p, "w").write(s)\n' +
+      'PYEOF\n' +
+      'rm -f "$HOME/.config/hypr/focus-now-columns.lua" ' +
+      '"$HOME/.local/state/focus-now-columns.txt" ' +
+      '"$HOME/.config/omarchy/focus-now.json" ' +
+      '/tmp/focus-now-animspeed /tmp/focus-now-dump.txt /tmp/focus-now-drag.log ' +
+      '/tmp/focus-now-flatten.json /tmp/focus-now-heals.json /tmp/focus-now.lock ' +
+      '/tmp/focus-now-movetoroot.json /tmp/focus-now-pins.json ' +
+      '/tmp/focus-now-rebuilds.json /tmp/focus-now-reorients.json ' +
+      '/tmp/focus-now-trace.log /tmp/focus-now-trees.json /tmp/focus-now-transition-*; ' +
+      'hyprctl reload',
+      "bash"]
+    flatLayoutInstallProc.running = false
+    flatLayoutInstallProc.running = true
+  }
+
   function installStateBridge() {
     if (!root.ipcOwner || root.stateBridgeInstalled) return
     root.stateBridgeInstalled = true
@@ -1620,6 +1652,21 @@ Item {
     function ping(): string { return "ok" }
     function enable(): string { root.setEnabled(true); return "enabled" }
     function disable(): string { root.setEnabled(false); return "disabled" }
+    // Uninstall = disable first (managed windows restore, bridges unload,
+    // the groupbar reverts through the normal config path), then remove
+    // every file the plugin ever wrote so `omarchy plugin remove` only has
+    // to delete the plugin dir. Leaves zero trace in user config files.
+    function uninstall(): string {
+      // Groups-off first so syncGroupLook restores the saved groupbar
+      // options (config stays enabled=true otherwise and the suppression
+      // would linger after removal); disable then restores managed windows
+      // and drops the bridges; cleanup removes every file the plugin wrote.
+      root.setGroupsEnabled(false)
+      root.setEnabled(false)
+      root.clearManagedWindow(true)
+      root.uninstallFlatLayout()
+      return "uninstalled"
+    }
     function toggle(): string { root.setEnabled(!root.config.enabled); return root.config.enabled ? "enabled" : "disabled" }
     function hoverOn(): string { root.setHoverFocus(true); return "on" }
     function hoverOff(): string { root.setHoverFocus(false); return "off" }

@@ -46,8 +46,19 @@ omarchy plugin add https://github.com/hello-zumico/focus-now.git --enable
 Remove it with:
 
 ```bash
+omarchy-shell focus-now uninstall   # reverts everything the install touched
 omarchy plugin remove zumico.focus-now
 ```
+
+`uninstall` is required for a no-trace removal: the service copies
+`columns.lua` to `~/.config/hypr/focus-now-columns.lua` and injects a marked
+require block into `~/.config/hypr/hyprland.lua` at first start (Hyprland's
+lua state resets on every config load, so nothing else persists). The IPC
+disables the plugin, removes the block, the deployed file,
+`~/.config/omarchy/focus-now.json`, `~/.local/state/focus-now-columns.txt`,
+and all `/tmp/focus-now-*` artifacts, then reloads Hyprland — restoring
+`general.layout`, workspace rules, groupbar options, and stock binds.
+The plugin never edits any other user config file.
 
 ## Install for development
 

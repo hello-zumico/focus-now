@@ -286,6 +286,28 @@ be re-registered at load every time, which is also why the bind block sits
 inside `register_management_binds()` (also re-invoked deferred from the
 `config.reloaded` handler as a second safety net).
 
+## Pre-release gate (ship-quality)
+
+`npm test` runs the node suite plus `qmllint -s` over every QML/JS file —
+lint is syntax-only, so it cannot catch load-time property errors (e.g.
+`implicitHeight` is READ-ONLY on positioners: assigning it killed the
+whole widget silently, erroring only in the shell log). Before shipping
+a QML change, verify the widget actually LOADS: after `omarchy restart
+shell`, run
+
+    journalctl --user -u omarchy-shell --since "-2 min" | grep "zumico.focus-now failed"
+
+— any output means the widget failed to instantiate and end users get a
+dead bar button. Then open the panel once per tab.
+
+Known upstream crash, NOT plugin-attributable: quickshell occasionally
+SIGABRTs during `omarchy restart shell` (8 times since 2026-11-17) via
+`physicalDpiChanged` → `QIOVectoredWriteOperation::~` →
+`__cxa_pure_virtual` — a Qt teardown race on the fractional-scale
+Wayland surface during layer-surface renegotiation. QML cannot produce
+a pure-virtual call; do not chase it in plugin code. See
+~/.cache/quickshell/crashes/ for reports.
+
 ## Hot reload does NOT recompile Panel.qml
 
 The shell logs "Local plugin changed, reloading" on every deploy, but the

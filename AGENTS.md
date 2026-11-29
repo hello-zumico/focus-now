@@ -74,7 +74,13 @@ collapse size, focus switches collapse the old leaf and expand the new
 one. If every window renders as a big square-ish panel instead, the
 cause is `sizes`/`geom` emits being dropped (e.g. the hover-release
 freeze — see `verb_frozen`) leaving the resting 50/50 ratios, NOT the
-split math. Oversubscribed minimums fall back to `tree_grid_render`.
+split math. **Expansion follows focus, never the pointer:** while the
+freeze is armed (pointer off every window), an apply whose target is
+still the active window is a deliberate focus change — dock click,
+keybind, IPC — and must clear `hover_released` via
+`focus_now_set_hover_release(false)` before emitting; a stale
+hover-armed apply fails `active() == requestedAddress` and stays
+frozen. Oversubscribed minimums fall back to `tree_grid_render`.
 Node ratios are never mutated by the overlay; they persist into the
 tree (serialized as `t` lines in the state file) so the resting
 arrangement survives `hyprctl reload`.

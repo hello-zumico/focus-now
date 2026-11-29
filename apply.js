@@ -1,5 +1,3 @@
-#!/usr/bin/env node
-
 const { spawnSync } = require("node:child_process")
 const fs = require("node:fs")
 const path = require("node:path")
@@ -2643,6 +2641,16 @@ try {
     emit("")
     process.exit(0)
   }
+
+  // Expansion follows focus, not the pointer: the release freeze drops
+  // geometry verbs while the pointer sits off every window (bar, dock,
+  // desktop), but an apply whose target still holds the active focus is a
+  // deliberate focus change — dock click, keybind, IPC — and its expansion
+  // must land regardless of where the pointer is parked. Stale hover-armed
+  // applies fail this check (focus moved on) and stay frozen; every emit
+  // path below also re-verifies active().
+  if (active() === requestedAddress)
+    lua("if focus_now_set_hover_release then focus_now_set_hover_release(false) end")
 
   if (expandMode === "fullscreen" && !releaseLayout) {
     applyFullscreenMode()

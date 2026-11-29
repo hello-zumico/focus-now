@@ -343,6 +343,18 @@ test("a stale focused address exits without compositor side effects", t => {
   assert.equal(result.log, "")
 })
 
+test("a focused apply clears the release freeze before emitting", t => {
+  // Expansion follows focus, not the pointer: a deliberate focus change
+  // (dock click, keybind) while the pointer sits off every window must
+  // still expand. The apply lifts the hover-release freeze so its geometry
+  // verbs are not dropped.
+  const a = win("a", 0, 40, 500, 760)
+  const b = win("b", 500, 40, 500, 760)
+  const fx = fixture(t, workspaceState([a, b], { activewindow: a }))
+  const result = runApply(fx, applyArgs(fx, "a"))
+  assert.match(result.log, /eval if focus_now_set_hover_release then focus_now_set_hover_release\(false\) end/)
+})
+
 test("a popped-out window expands to the floating share on focus", t => {
   const popped = win("popped", 0, 40, 500, 760, { tags: ["pop"], floating: true, pinned: true, workspace: { id: 42, name: "42" } })
   const sibling = win("sibling", 500, 40, 500, 760)

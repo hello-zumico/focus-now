@@ -606,6 +606,7 @@ Item {
     var base0 = Math.floor((aw - 1) / 10) * 10
     for (var w = base0 + 1; w <= base0 + 10; w++) names[String(w)] = true
     names["special:scratchpad"] = true
+    names["special:minimized"] = true
     var ordered = Object.keys(names).sort(function(a, b) {
       var an = /^special:/.test(a), bn = /^special:/.test(b)
       if (an !== bn) return an ? 1 : -1

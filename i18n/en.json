@@ -32,7 +32,7 @@
   "row.height": "Height multiplier",
   "row.height.hint": "Share of the work-area height for focused and freshly floated windows.",
   "row.collapseSize": "Collapse",
-  "row.collapseSize.hint": "Width or height collapsed windows stick to when making room.",
+  "row.collapseSize.hint": "Width or height neighboring windows will collapse to when focused windows expand.",
   "row.animateSpeed": "Animation speed",
   "row.animateSpeed.hint": "How long expand and collapse transitions take. \"default\" keeps your Hyprland animation settings.",
   "value.default": "default",

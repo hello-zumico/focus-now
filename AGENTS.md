@@ -198,6 +198,34 @@ marker prevents chaining) for resizes swallowed by the script's ~1-2s
 settle sequence. `hyprctl reload` strips floating/pin/pop tags — pops
 must be recreated to test pop paths after any reload.
 
+## Managed fullscreen ownership marker (+focus-now-fs tag)
+
+The service's managedAddress/managedMode/managedFullscreenAddrs tracking
+is MEMORY-ONLY — `omarchy restart shell` wipes it while the window keeps
+its managed fs state. Without a durable marker the next apply sees
+{fs=2,client=1} and judges it user-owned ("never touched") — the window
+can NEVER leave managed fullscreen until manually unfullscreened.
+
+Managed sets tag the window `+focus-now-fs` inside the same eval as the
+fullscreen_state dispatch; every clear strips it. `allowManagedMode`
+adopts a tagged window when argv tracking misses — ownership proven by
+the tag, mode derived from the internal fs value (fullscreen_client is
+unreliable: Electron reconciles a forced client=1 back to 0, and the
+compositor may drop it across restarts).
+
+Two invariants:
+- Never clear-then-set the same window's fs in one apply — queued
+  fullscreen_state dispatches apply unordered, so the {0,0} clear can
+  land after the {2,1} set (leaves fs=2/client=0/untagged). In fullscreen
+  mode the set alone transitions any managed state to {2,1}; the clear
+  only runs for near/other modes where no re-set follows.
+- The stale-tag sweep lives in the service's fullscreenReleaseProc (a
+  confirmed managed-fs exit strips the tag), NOT in columns.lua's
+  window.update_rules — the event payload's fullscreen field lags
+  fullscreen_state sets and strips fresh tags mid-set. devin-desktop
+  (Electron) also flickers fs transiently; the release watcher +
+  re-tagging set handles the churn.
+
 ## base/mode config invariant
 
 `columns.<ws>.base` wins over `mode` in the desired-layout computation —

@@ -196,7 +196,18 @@ test("managed fullscreen ownership is distinguished from user state", () => {
 test("managed fullscreen cleanup only matches the owned state", () => {
   assert.match(M.clearManagedFullscreenEval("a", "maximized"), /fullscreen == 1 and target\.fullscreen_client == 1/)
   assert.match(M.clearManagedFullscreenEval("a", "fullscreen"), /fullscreen == 2 and target\.fullscreen_client == 1/)
-  assert.match(M.clearManagedFullscreenEval("a", "unknown"), /target and false then/)
+  assert.match(M.clearManagedFullscreenEval("a", "unknown"), /owned or false then/)
+  // The +focus-now-fs tag is the durable ownership marker: set on manage,
+  // stripped on every clear, and itself enough to authorize the clear when
+  // the fs signature was wiped by a compositor restart.
+  assert.match(M.setManagedFullscreenEval("a"), /tag = "\+focus-now-fs"/)
+  assert.match(M.setManagedMaximizedEval("a"), /tag = "\+focus-now-fs"/)
+  assert.match(M.clearManagedFullscreenEval("a", "fullscreen"), /tag = "-focus-now-fs"/)
+  assert.match(M.clearManagedFullscreenEval("a", "fullscreen"), /t == "focus-now-fs"/)
+  assert.match(M.clearOtherFullscreenEval("a"), /tag = "-focus-now-fs"/)
+  assert.equal(M.managedFullscreenModeOf(meta(win("a", 0, 0, 100, 100, { fullscreen: 2, fullscreenClient: 0 }))), "fullscreen")
+  assert.equal(M.managedFullscreenModeOf(meta(win("a", 0, 0, 100, 100, { fullscreen: 1, fullscreenClient: 0 }))), "maximized")
+  assert.equal(M.managedFullscreenModeOf(meta(win("a", 0, 0, 100, 100, { fullscreen: 0 }))), "")
 })
 
 test("managed fullscreen states are reused only for the requested mode", () => {

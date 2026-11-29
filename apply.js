@@ -225,9 +225,22 @@ function allowManagedMode(target, clients) {
   if (!target || !target.fullscreen) return !!target
   if (expandMode === "fullscreen" &&
       Model.isManagedFullscreen(target, requestedAddress, "fullscreen")) return true
-  if (!Model.isManagedFullscreen(target, previousAddress, previousMode)) return false
-  if (Model.managedFullscreenApplies(target, previousAddress, previousMode, expandMode, onlyWindow(clients))) return true
-  lua(Model.clearManagedFullscreenEval(requestedAddress, previousMode))
+  let priorMode = previousMode
+  if (!Model.isManagedFullscreen(target, previousAddress, priorMode)) {
+    // Service tracking is memory-only — a shell restart drops it while the
+    // window keeps its managed fs state and +focus-now-fs tag. The tag is
+    // the durable ownership marker: adopt the window rather than treating
+    // a plugin-set fullscreen as user-owned (which nothing would ever clear).
+    priorMode = Model.hasTag(target, "focus-now-fs") ? Model.managedFullscreenModeOf(target) : ""
+    if (!priorMode) return false
+  }
+  if (expandMode === "fullscreen" && priorMode === "fullscreen") return true
+  if (Model.managedFullscreenApplies(target, requestedAddress, priorMode, expandMode, onlyWindow(clients))) return true
+  // In fullscreen mode applyFullscreenMode re-sets the window right after —
+  // a same-apply {0,0} clear races the {2,1} set (the compositor applies
+  // queued fs dispatches unordered: the clear's client=0 and -tag can land
+  // last). The set alone transitions any managed state to {2,1}.
+  if (expandMode !== "fullscreen") lua(Model.clearManagedFullscreenEval(requestedAddress, priorMode))
   return true
 }
 

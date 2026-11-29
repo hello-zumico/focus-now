@@ -965,6 +965,17 @@ function isManagedFullscreen(win, address, mode) {
   return false
 }
 
+// Mode a +focus-now-fs-tagged window is holding. Ownership is proven by
+// the tag itself — the compositor may clear fullscreen_client across a
+// shell restart while keeping the internal mode, so only it is reliable.
+function managedFullscreenModeOf(win) {
+  if (!win) return ""
+  var internal = numberOr(win.fullscreenMode, 0)
+  if (internal === 2) return "fullscreen"
+  if (internal === 1) return "maximized"
+  return ""
+}
+
 function managedFullscreenApplies(win, address, mode, expandMode, onlyWorkspaceWindow) {
   if (!isManagedFullscreen(win, address, mode)) return false
   if (expandMode === "fullscreen") return mode === "fullscreen"
@@ -979,10 +990,18 @@ function managedFullscreenCondition(mode) {
 }
 
 function clearManagedFullscreenEval(address, mode) {
+  // The tag is the durable ownership marker — a window still tagged but no
+  // longer matching the fs signature (the compositor may drop
+  // fullscreen_client across a restart) still clears. Strip the tag either
+  // way so a half-cleared window never keeps claiming plugin ownership.
   return 'local target = nil; for _, w in ipairs(hl.get_windows()) do ' +
     'if w.address == "' + String(address) + '" then target = w break end end; ' +
-    'if target and ' + managedFullscreenCondition(mode) + ' then ' +
-    'hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, window = "address:" .. target.address })) end'
+    'if target then ' +
+      'local owned = false; for _, t in ipairs(target.tags or {}) do if t == "focus-now-fs" then owned = true end end; ' +
+      'if owned or ' + managedFullscreenCondition(mode) + ' then ' +
+      'hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, window = "address:" .. target.address })) end; ' +
+      'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:" .. target.address, tag = "-focus-now-fs" })) ' +
+    'end'
 }
 
 function clearOtherFullscreenEval(address) {
@@ -991,14 +1010,16 @@ function clearOtherFullscreenEval(address) {
     'if target and target.workspace then for _, other in ipairs(hl.get_windows()) do ' +
     'if other.address ~= target.address and other.fullscreen ~= 0 and other.fullscreen_client == 1 ' +
     'and other.workspace and other.workspace.id == target.workspace.id then ' +
-    'hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, window = "address:" .. other.address })) end ' +
+    'hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, window = "address:" .. other.address })); ' +
+    'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:" .. other.address, tag = "-focus-now-fs" })) end ' +
     'end end'
 }
 
 function clearAllManagedFullscreenEval() {
   return 'for _, other in ipairs(hl.get_windows()) do ' +
     'if other.fullscreen ~= 0 and other.fullscreen_client == 1 then ' +
-    'hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, window = "address:" .. other.address })) end ' +
+    'hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, window = "address:" .. other.address })); ' +
+    'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:" .. other.address, tag = "-focus-now-fs" })) end ' +
     'end'
 }
 
@@ -1016,14 +1037,16 @@ function setManagedMaximizedEval(address) {
       'for _, w in ipairs(hl.get_workspace_windows(tostring(target.workspace.id)) or {}) do ' +
         'if w.mapped ~= false and not w.floating then siblings = siblings + 1 end ' +
       'end; ' +
-      'if siblings <= 1 then hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 1, client = 1, window = "address:" .. target.address })) end ' +
+      'if siblings <= 1 then hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 1, client = 1, window = "address:" .. target.address })); ' +
+        'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:" .. target.address, tag = "+focus-now-fs" })) end ' +
     'end'
 }
 
 function setManagedFullscreenEval(address) {
   return 'local target = nil; for _, w in ipairs(hl.get_windows()) do ' +
     'if w.address == "' + String(address) + '" then target = w break end end; ' +
-    'if target then hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 2, client = 1, window = "address:" .. target.address })) end'
+    'if target then hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 2, client = 1, window = "address:" .. target.address })); ' +
+      'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:" .. target.address, tag = "+focus-now-fs" })) end'
 }
 
 function clearManagedWindowEval(address, mode) {
@@ -1091,6 +1114,7 @@ if (typeof module !== "undefined") {
     installStateBridgeEval: installStateBridgeEval,
     uninstallStateBridgeEval: uninstallStateBridgeEval,
     isManagedFullscreen: isManagedFullscreen,
+    managedFullscreenModeOf: managedFullscreenModeOf,
     managedFullscreenApplies: managedFullscreenApplies,
     managedFullscreenCondition: managedFullscreenCondition,
     setManagedMaximizedEval: setManagedMaximizedEval,

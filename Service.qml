@@ -935,6 +935,17 @@ Item {
     }
   }
 
+  // +focus-now-fs is the durable ownership marker — the clear paths strip
+  // it inline, and the release watcher strips it on any managed-fs exit it
+  // confirms (manual unfullscreen, client-side drop). A tag on a window
+  // that lost its fs would let a later user fullscreen look plugin-owned.
+  function stripFsTag(address) {
+    fsTagStripProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "eval",
+      'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:' + String(address) + '", tag = "-focus-now-fs" }))']
+    fsTagStripProc.running = false
+    fsTagStripProc.running = true
+  }
+
   function requestRefresh(address) {
     if (!root.ipcOwner || !config.enabled) return
     if (!config.hoverFocus && config.expandMode === "off") return
@@ -1151,10 +1162,12 @@ Item {
           var wasManaged = root.managedFullscreenAddrs[address] === true
           if (wasManaged && previous !== 0 && current === 0 && (win.fullscreenClientMode || 0) === 1) {
             root.managedFullscreenAddrs[address] = false
+            stripFsTag(address)
             root.expandHoldUntil = Date.now() + root.config.fullscreenDelay
             root.log("managed fullscreen released by user; expansion held")
           } else if (wasManaged && current === 0 && (win.fullscreenClientMode || 0) === 0) {
             root.managedFullscreenAddrs[address] = false
+            stripFsTag(address)
           }
           next[address] = current
         }
@@ -1250,6 +1263,10 @@ Item {
 
   Process {
     id: collapseProc
+  }
+
+  Process {
+    id: fsTagStripProc
   }
 
   // Snapshots the user's groupbar options before the first suppression

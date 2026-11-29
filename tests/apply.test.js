@@ -419,8 +419,12 @@ test("fullscreen mode upgrades a managed maximized window without toggling", t =
   const fx = fixture(t, workspaceState([a]))
   const result = runApply(fx, applyArgs(fx, "a", "a", "maximized", "fullscreen"))
   assert.equal(result.stdout, '{"address":"a","managed":"fullscreen"}')
-  assert.match(result.log, /target\.fullscreen == 1 and target\.fullscreen_client == 1/)
+  // No {0,0} clear in the same apply — queued fs dispatches land unordered
+  // and the clear's client=0/-tag can clobber the set. The {2,1} write
+  // alone transitions the managed maximize to managed fullscreen.
+  assert.doesNotMatch(result.log, /internal = 0, client = 0, window = "address:" \.\. target\.address/)
   assert.match(result.log, /internal = 2, client = 1/)
+  assert.match(result.log, /tag = "\+focus-now-fs"/)
   assert.equal(result.state.clients[0].fullscreen, 2)
   assert.equal(result.state.clients[0].fullscreenClient, 1)
 })

@@ -266,6 +266,15 @@ function floatingWorkspaceName(win) {
   return rec && rec.name ? String(rec.name) : ""
 }
 
+// Re-dispatching an already-placed window still emits window events, and
+// those events schedule the next apply — a non-idempotent expand/restore
+// pair bounces the window between two rects forever (~1s cadence observed
+// on a size-clamped pop). Anything within a couple px counts as placed.
+function placedAlready(win, rect) {
+  return win && rect && Math.abs(win.x - rect.x) <= 2 && Math.abs(win.y - rect.y) <= 2 &&
+    Math.abs(win.w - rect.w) <= 2 && Math.abs(win.h - rect.h) <= 2
+}
+
 function applyFloatingMode(target) {
   const hovered = hoveredWindow()
   if (!hovered) return false
@@ -273,6 +282,7 @@ function applyFloatingMode(target) {
   const area = Model.floatingTarget(hovered.window, monitors(), options, floatingWorkspaceName(hovered.window))
   const rectangle = Model.floatingPlacement(hovered.window, area, hovered.pointer)
   if (!rectangle) return false
+  if (placedAlready(hovered.window, rectangle)) return true
   lua(Model.floatingResizeEval(requestedAddress, rectangle))
   return true
 }
@@ -285,6 +295,7 @@ function applyPopExpansion(current) {
   const area = Model.floatingTarget(current, monitors(), options, floatingWorkspaceName(current))
   const rectangle = Model.floatingPlacement(current, area, cursor())
   if (!rectangle) return false
+  if (placedAlready(current, rectangle)) return true
   lua(Model.floatingResizeEval(requestedAddress, rectangle))
   return true
 }
@@ -2549,7 +2560,13 @@ try {
   // Past the cheap early exits: from here a kill mid-run would strand
   // half-applied work, so the exit handler must re-arm the repair chain.
   repairOnKill = true
-  if (sameWorkspace) restorePreviousFloating(expandMode !== "near" || !includeFloating)
+  // A pop window's rect is owned by the pop branch below — restoring it to
+  // its saved rect inside the same apply that then re-expands it is pure
+  // thrash (and the generated moves schedule the next apply, forever).
+  const sameIsPop = previousAddress === requestedAddress && !!targetWindow &&
+    Model.hasTag(targetWindow, "pop")
+  if (sameWorkspace) restorePreviousFloating(
+    (expandMode !== "near" || !includeFloating) && !sameIsPop)
   if (sameWorkspace && !(stickyFullscreen && expandMode === "fullscreen") &&
       previousAddress && previousAddress !== requestedAddress &&
       (previousMode === "fullscreen" || previousMode === "maximized")) {

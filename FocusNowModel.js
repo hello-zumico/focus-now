@@ -789,6 +789,15 @@ function floatingPlacement(focused, target, cursor) {
   if (pointerInside) {
     if (cursor.x < x || cursor.x >= x + target.w) x = clamp(cursor.x - target.w / 2, minX, maxX)
     if (cursor.y < y || cursor.y >= y + target.h) y = clamp(cursor.y - target.h / 2, minY, maxY)
+    // The compositor may clamp the resize below target (size-constrained
+    // clients) — keep the pointer inside the rect the window could actually
+    // occupy, or the hover monitor reads a leave and restore/expansion
+    // ping-pongs the window across the pointer boundary.
+    var rw = Math.min(focused.w, target.w), rh = Math.min(focused.h, target.h)
+    if (cursor.x < x) x = Math.min(cursor.x, maxX)
+    if (cursor.x >= x + rw) x = Math.max(minX, Math.min(cursor.x - rw + 1, maxX))
+    if (cursor.y < y) y = Math.min(cursor.y, maxY)
+    if (cursor.y >= y + rh) y = Math.max(minY, Math.min(cursor.y - rh + 1, maxY))
   }
   return { x: Math.round(x), y: Math.round(y), w: target.w, h: target.h }
 }

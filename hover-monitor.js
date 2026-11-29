@@ -32,6 +32,17 @@ function restore() {
   run(["eval", M.restoreFloatingEval(address, original)])
 }
 
+// The expanded rect is computed for the target size; a client that clamps
+// the resize can leave its real edge a few px short of the pointer, which
+// without a margin reads as a leave — restore puts it back, re-entry
+// expands it again, and the window ping-pongs forever.
+const LEAVE_MARGIN = 24
+function pointerInOrNear(win, cursor) {
+  return !!cursor &&
+    cursor.x >= win.x - LEAVE_MARGIN && cursor.x < win.x + win.w + LEAVE_MARGIN &&
+    cursor.y >= win.y - LEAVE_MARGIN && cursor.y < win.y + win.h + LEAVE_MARGIN
+}
+
 function tick() {
   try {
     const focused = M.parseActiveWindow(run(["-j", "activewindow"]))
@@ -45,7 +56,7 @@ function tick() {
       return
     }
 
-    if (M.pointInsideWindow(focused, cursor, 0, 0)) {
+    if (pointerInOrNear(focused, cursor)) {
       if (outside) {
         outside = false
         emit("entered")

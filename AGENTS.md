@@ -113,6 +113,18 @@ ignores the hint. Classic `hyprctl dispatch <string>` is shimmed to
 exact …`) are a lua parse error and silently never run; only
 `hl.dsp.*` expressions survive it.
 
+Expand/restore must be idempotent — observed as a ~0.5s position
+ping-pong on a size-clamped pop: apply expanded the window to a spot
+where its real (clamped) edge left the pointer 8px outside, the hover
+monitor read a leave and restored the saved rect (pointer inside),
+re-entry expanded again — forever. Three guards: `floatingPlacement`
+keeps the pointer inside `min(current, target)`-sized rects;
+`applyFloatingMode`/`applyPopExpansion` skip the eval entirely when
+the window already sits at the placement (dispatched no-ops still emit
+window events that schedule the next apply); `restorePreviousFloating`
+never same-window-restores a pop (the pop branch owns its rect);
+`hover-monitor`'s leave check uses a 24px outward margin.
+
 Render-path invariants: `place_cell`/`tree_place_client` dedupe on
 `placed_rects` — an identical re-placement (emit render after the focus
 render, re-emitted plan) is skipped because an equal-size configure still

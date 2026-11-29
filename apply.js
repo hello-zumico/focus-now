@@ -2479,9 +2479,17 @@ try {
   // Concurrent applies interleave dispatches and race the repair cooldowns —
   // serialize so each run dispatches against the previous run's settled state.
   if (acquireLock(3000)) process.on("exit", releaseLock)
-  // animate=off: every geometry change snaps instantly — mute compositor
-  // animations for the whole run (restored by the exit handler above).
-  if (!animateLayout && animationsEnabled()) muteAnimations()
+  // animate=off: every geometry change snaps instantly. Muting the master
+  // switch for the run still helps non-move transitions, but move/resize
+  // commits can schedule after the flag restores — the persistent lever is
+  // disabling the windowsMove leaf outright (state -1 marks it for revert).
+  if (!animateLayout) {
+    if (animationsEnabled()) muteAnimations()
+    try {
+      lua("hl.animation({ leaf = \"windowsMove\", enabled = false })")
+      writeAnimSpeedState(-1)
+    } catch (_) {}
+  }
   // animateSpeed>0: the plugin owns the "windowsMove" leaf (Omarchy never
   // defines it), so only move/resize transitions take the configured
   // duration — every other animation keeps the user's own settings. Setting
@@ -2493,7 +2501,7 @@ try {
           (animateSpeedMs / 100) + ", bezier = \"easeOutQuint\" })")
       writeAnimSpeedState(animateSpeedMs)
     } catch (_) {}
-  } else if (animSpeedState() > 0) {
+  } else if (animateLayout && animSpeedState() !== 0) {
     if (revertWindowsMoveLeaf()) writeAnimSpeedState(0)
   }
   const initial = snapshot()

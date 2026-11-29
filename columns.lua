@@ -215,7 +215,19 @@ end
 -- recalculate (backstop) and directly via hyprctl eval when the service saves
 -- animateSpeed — config changes must not wait for the next apply.
 local function apply_anim_speed_leaf()
-  if opts_animate and opts_anim_speed > 0 then
+  if not opts_animate then
+    -- animate=off: muting animations:enabled inside recalculate races the
+    -- compositor's animation scheduling (the flag is read after the
+    -- restore), so expansion still interpolated. Disabling the windowsMove
+    -- leaf is persistent — every geometry commit lands instantly until a
+    -- reload re-emits the config definition.
+    if anim_speed_written ~= -1 then
+      if pcall(hl.animation, { leaf = "windowsMove", enabled = false }) then
+        anim_speed_written = -1
+        write_anim_speed_state(-1)
+      end
+    end
+  elseif opts_anim_speed > 0 then
     if anim_speed_written ~= opts_anim_speed then
       if pcall(hl.animation, { leaf = "windowsMove", enabled = true,
                                speed = opts_anim_speed / 100, bezier = "easeOutQuint" }) then
@@ -223,7 +235,7 @@ local function apply_anim_speed_leaf()
         write_anim_speed_state(opts_anim_speed)
       end
     end
-  elseif anim_speed_state() > 0 then
+  elseif anim_speed_state() ~= 0 then
     -- A runtime leaf override can only be truly removed by re-evaluating the
     -- config — re-emitting the parent's definition would pin the leaf at
     -- today's value instead of inheriting. State is zeroed first so the

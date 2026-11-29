@@ -46,7 +46,7 @@ function state() { return JSON.parse(fs.readFileSync(statePath, "utf8")) }
 function save(next) { fs.writeFileSync(statePath, JSON.stringify(next)) }
 function log(line) { fs.appendFileSync(logPath, line + "\\n") }
 function targetAddress(code) {
-  let match = String(code).match(/w\\.address == "([^"]+)"/)
+  let match = String(code).match(/[cw]\\.address == "([^"]+)"/)
   if (match) return match[1]
   match = String(code).match(/window = "address:([^"]+)"/)
   return match ? match[1] : ""
@@ -186,6 +186,58 @@ function fullscreenStates(code) {
   }
   save(next)
 }
+// Cover expansion: floating + exact rect + tags, plus the conditional clear
+// effects inside the owned-check evals (they concatenate the address, so the
+// scope is resolved from the find-pattern / other-scope markers instead).
+function coverStates(code) {
+  const next = state()
+  const target = targetAddress(code)
+  const t = next.clients.find(w => w.address === target)
+  // The maximized eval gates its cover on an atomic sibling recount.
+  if (/siblings <= 1/.test(code) && t) {
+    const ws = t.workspace && t.workspace.id
+    const siblings = next.clients.filter(w => !w.floating && w.mapped !== false &&
+      ws !== undefined && w.workspace && w.workspace.id === ws).length
+    if (siblings > 1) { save(next); return }
+  }
+  const legacyMode = String(code).match(/w\\.fullscreen == (\\d) and w\\.fullscreen_client == 1/)
+  const owned = c => {
+    const tags = c.tags || []
+    if (tags.includes("focus-now-fs") || tags.includes("focus-now-max")) return true
+    if (legacyMode) return c.fullscreen === Number(legacyMode[1]) && c.fullscreenClient === 1
+    return c.fullscreen !== 0 && c.fullscreenClient === 1
+  }
+  for (const m of String(code).matchAll(/window\\.float\\(\\{ window = "address:([^"]+)", action = "on" \\}\\)/g)) {
+    const c = next.clients.find(w => w.address === m[1])
+    if (c) c.floating = true
+  }
+  for (const m of String(code).matchAll(/tag\\(\\{ window = "address:([^"]+)", tag = "\\+([^"]+)" \\}\\)/g)) {
+    const c = next.clients.find(w => w.address === m[1])
+    if (!c) continue
+    c.tags = Array.isArray(c.tags) ? c.tags : []
+    if (!c.tags.includes(m[2])) c.tags.push(m[2])
+  }
+  for (const m of String(code).matchAll(/tag\\(\\{ window = "address:([^"]+)", tag = "-([^"]+)" \\}\\)/g)) {
+    const c = next.clients.find(w => w.address === m[1])
+    if (c) c.tags = (c.tags || []).filter(x => x !== m[2])
+  }
+  const hasClear = /action = "off"|-focus-now-(fs|max)|fullscreen_state\\(\\{ internal = 0/.test(code)
+  if (hasClear) {
+    const otherScope = /other\\.address ~= target\\.address/.test(code)
+    const ws = t && t.workspace && t.workspace.id
+    const strips = [...String(code).matchAll(/tag = "-(focus-now-[^"]+)"/g)].map(m => m[1])
+    for (const c of next.clients) {
+      const inScope = otherScope
+        ? (c.address !== target && ws !== undefined && c.workspace && c.workspace.id === ws)
+        : (target ? c.address === target : true)
+      if (!inScope || !owned(c)) continue
+      if (/fullscreen_state/.test(code)) { c.fullscreen = 0; c.fullscreenClient = 0 }
+      if (/action = "off"/.test(code)) c.floating = false
+      if (strips.length) c.tags = (c.tags || []).filter(x => !strips.includes(x))
+    }
+  }
+  save(next)
+}
 if (args[0] === "-j") {
   const next = state()
   const key = args[1]
@@ -222,6 +274,7 @@ if (args[0] === "eval" || args[0] === "dispatch") {
   const code = args[1]
   log(args[0] + " " + code)
   fullscreenStates(code)
+  coverStates(code)
   resizeClients(code)
   moveClients(code)
   if (/bring_to_top/.test(code)) {
@@ -393,74 +446,82 @@ test("a user-owned fullscreen state is preserved", t => {
 })
 
 test("a managed maximized single window is idempotent in near mode", t => {
-  const a = win("a", 0, 0, 1000, 760, { fullscreen: 1, fullscreenClient: 1 })
+  const a = win("a", 0, 40, 1000, 760, { floating: true, tags: ["focus-now-max"] })
   const fx = fixture(t, workspaceState([a]))
   const result = runApply(fx, applyArgs(fx, "a", "a", "maximized", "near"))
   assert.equal(result.stdout, '{"address":"a","managed":"maximized"}')
-  assert.match(result.log, /internal = 1, client = 1/)
-  assert.doesNotMatch(result.log, /target\.fullscreen == 1/)
-  assert.equal(result.state.clients[0].fullscreen, 1)
-  assert.equal(result.state.clients[0].fullscreenClient, 1)
+  // No re-cover churn for an already-covered target.
+  assert.doesNotMatch(result.log, /tag = "\+focus-now-max"/)
+  assert.equal(result.state.clients[0].floating, true)
+  assert.ok(result.state.clients[0].tags.includes("focus-now-max"))
 })
 
 test("a managed maximized window clears before tiled expansion when siblings appear", t => {
-  const a = win("a", 0, 40, 800, 760, { fullscreen: 1, fullscreenClient: 1 })
+  const a = win("a", 0, 40, 1000, 760, { floating: true, tags: ["focus-now-max"] })
   const b = win("b", 800, 40, 200, 760)
   const fx = fixture(t, workspaceState([a, b]))
   const result = runApply(fx, applyArgs(fx, "a", "a", "maximized", "near"))
   assert.equal(result.stdout, '{"address":"a","managed":""}')
-  assert.match(result.log, /target\.fullscreen == 1 and target\.fullscreen_client == 1/)
-  assert.equal(result.state.clients[0].fullscreen, 0)
-  assert.equal(result.state.clients[0].fullscreenClient, 0)
+  assert.match(result.log, /action = "off"/)
+  assert.match(result.log, /-focus-now-max/)
+  assert.equal(result.state.clients[0].floating, false)
+  assert.deepEqual(result.state.clients[0].tags, [])
   assert.match(result.log, /window\.resize/)
 })
 
 test("a managed fullscreen window is idempotent in fullscreen mode", t => {
-  const a = win("a", 0, 0, 1000, 800, { fullscreen: 2, fullscreenClient: 1 })
+  const a = win("a", 0, 0, 1000, 800, { floating: true, tags: ["focus-now-fs"] })
   const fx = fixture(t, workspaceState([a]))
   const result = runApply(fx, applyArgs(fx, "a", "a", "fullscreen", "fullscreen"))
   assert.equal(result.stdout, '{"address":"a","managed":"fullscreen"}')
-  assert.match(result.log, /internal = 2, client = 1/)
-  assert.doesNotMatch(result.log, /target\.fullscreen == 2 and target\.fullscreen_client == 1/)
-  assert.equal(result.state.clients[0].fullscreen, 2)
-  assert.equal(result.state.clients[0].fullscreenClient, 1)
+  assert.match(result.log, /window\.float/)
+  assert.match(result.log, /tag = "\+focus-now-fs"/)
+  // The clear-others eval always carries an `action = "off"` literal guarded
+  // at runtime — the target itself must never be addressed by an unfloat.
+  assert.doesNotMatch(result.log, /window = "address:a", action = "off"/)
+  assert.equal(result.state.clients[0].floating, true)
+  assert.ok(result.state.clients[0].tags.includes("focus-now-fs"))
 })
 
 test("fullscreen mode upgrades a managed maximized window without toggling", t => {
-  const a = win("a", 0, 0, 1000, 760, { fullscreen: 1, fullscreenClient: 1 })
+  const a = win("a", 0, 40, 1000, 760, { floating: true, tags: ["focus-now-max"] })
   const fx = fixture(t, workspaceState([a]))
   const result = runApply(fx, applyArgs(fx, "a", "a", "maximized", "fullscreen"))
   assert.equal(result.stdout, '{"address":"a","managed":"fullscreen"}')
-  // No {0,0} clear in the same apply — queued fs dispatches land unordered
-  // and the clear's client=0/-tag can clobber the set. The {2,1} write
-  // alone transitions the managed maximize to managed fullscreen.
-  assert.doesNotMatch(result.log, /internal = 0, client = 0, window = "address:" \.\. target\.address/)
-  assert.match(result.log, /internal = 2, client = 1/)
+  // The cover re-asserts in place: the maximized tag swaps for the
+  // fullscreen one without an unfloat in between.
+  assert.doesNotMatch(result.log, /window = "address:a", action = "off"/)
   assert.match(result.log, /tag = "\+focus-now-fs"/)
-  assert.equal(result.state.clients[0].fullscreen, 2)
-  assert.equal(result.state.clients[0].fullscreenClient, 1)
+  assert.match(result.log, /tag = "-focus-now-max"/)
+  assert.equal(result.state.clients[0].floating, true)
+  assert.ok(result.state.clients[0].tags.includes("focus-now-fs"))
+  assert.ok(!result.state.clients[0].tags.includes("focus-now-max"))
 })
 
 test("near mode clears managed fullscreen before proportional expansion", t => {
-  const a = win("a", 0, 0, 1000, 800, { fullscreen: 2, fullscreenClient: 1 })
+  const a = win("a", 0, 0, 1000, 800, { floating: true, tags: ["focus-now-fs"] })
   const b = win("b", 500, 40, 500, 760)
   const fx = fixture(t, workspaceState([a, b]))
   const result = runApply(fx, applyArgs(fx, "a", "a", "fullscreen", "near"))
   assert.equal(result.stdout, '{"address":"a","managed":""}')
-  assert.match(result.log, /target\.fullscreen == 2 and target\.fullscreen_client == 1/)
-  assert.equal(result.state.clients[0].fullscreen, 0)
-  assert.equal(result.state.clients[0].fullscreenClient, 0)
+  assert.match(result.log, /action = "off"/)
+  assert.match(result.log, /-focus-now-fs/)
+  assert.equal(result.state.clients[0].floating, false)
+  assert.deepEqual(result.state.clients[0].tags, [])
 })
 
-test("the only tiled workspace window is maximized through fullscreen state", t => {
+test("the only tiled workspace window is maximized through the cover mechanism", t => {
   const a = win("a", 200, 200, 500, 500)
   const fx = fixture(t, workspaceState([a]))
   const result = runApply(fx, applyArgs(fx, "a"))
   assert.equal(result.stdout, '{"address":"a","managed":"maximized"}')
-  assert.match(result.log, /internal = 1, client = 1/)
-  assert.doesNotMatch(result.log, /hl\.dsp\.window\.fullscreen\(/)
-  assert.equal(result.state.clients[0].fullscreen, 1)
-  assert.equal(result.state.clients[0].fullscreenClient, 1)
+  assert.match(result.log, /tag = "\+focus-now-max"/)
+  assert.match(result.log, /action = "on"/)
+  const c = result.state.clients[0]
+  assert.equal(c.floating, true)
+  assert.ok(c.tags.includes("focus-now-max"))
+  assert.deepEqual(c.at, [0, 40])
+  assert.deepEqual(c.size, [1000, 760])
 })
 
 test("a tiled window is still treated as alone when floating windows are excluded", t => {
@@ -469,9 +530,8 @@ test("a tiled window is still treated as alone when floating windows are exclude
   const fx = fixture(t, workspaceState([a, floating]))
   const result = runApply(fx, applyArgs(fx, "a"))
   assert.equal(result.stdout, '{"address":"a","managed":"maximized"}')
-  assert.match(result.log, /internal = 1, client = 1/)
+  assert.match(result.log, /tag = "\+focus-now-max"/)
 })
-
 test("a stale lone-window snapshot does not maximize when a sibling mapped mid-apply", t => {
   // The clients snapshot can lag the compositor: a second window maps between
   // the snapshot that decides "only window" and the maximize dispatch. The
@@ -622,37 +682,39 @@ test("fullscreen mode clears other fullscreen windows but keeps the target manag
   const result = runApply(fx, applyArgs(fx, "a", "", "", "fullscreen"))
   assert.equal(result.stdout, '{"address":"a","managed":"fullscreen"}')
   assert.match(result.log, /other\.address ~= target\.address/)
-  assert.equal(result.state.clients[0].fullscreen, 2)
-  assert.equal(result.state.clients[0].fullscreenClient, 1)
+  assert.equal(result.state.clients[0].floating, true)
+  assert.ok(result.state.clients[0].tags.includes("focus-now-fs"))
   assert.equal(result.state.clients[1].fullscreen, 0)
   assert.equal(result.state.clients[1].fullscreenClient, 0)
 })
 
 test("sticky fullscreen keeps the previous managed fullscreen window", t => {
-  const a = win("a", 0, 40, 500, 760, { fullscreen: 2, fullscreenClient: 1 })
+  const a = win("a", 0, 0, 1000, 800, { floating: true, tags: ["focus-now-fs"] })
   const b = win("b", 500, 40, 500, 760)
   const fx = fixture(t, workspaceState([a, b], { activewindow: b }))
   const result = runApply(fx, applyArgs(fx, "b", "a", "fullscreen", "fullscreen", false, true))
   assert.equal(result.stdout, '{"address":"b","managed":"fullscreen"}')
   assert.doesNotMatch(result.log, /other\.address ~= target\.address/)
-  assert.doesNotMatch(result.log, /target\.fullscreen == 2 and target\.fullscreen_client == 1/)
-  assert.equal(result.state.clients[0].fullscreen, 2)
-  assert.equal(result.state.clients[0].fullscreenClient, 1)
-  assert.equal(result.state.clients[1].fullscreen, 2)
-  assert.equal(result.state.clients[1].fullscreenClient, 1)
+  const ca = result.state.clients[0]
+  const cb = result.state.clients[1]
+  assert.equal(ca.floating, true)
+  assert.ok(ca.tags.includes("focus-now-fs"))
+  assert.equal(cb.floating, true)
+  assert.ok(cb.tags.includes("focus-now-fs"))
 })
 
 test("non-sticky fullscreen clears the previous managed fullscreen window", t => {
-  const a = win("a", 0, 40, 500, 760, { fullscreen: 2, fullscreenClient: 1 })
+  const a = win("a", 0, 0, 1000, 800, { floating: true, tags: ["focus-now-fs"] })
   const b = win("b", 500, 40, 500, 760)
   const fx = fixture(t, workspaceState([a, b], { activewindow: b }))
   const result = runApply(fx, applyArgs(fx, "b", "a", "fullscreen", "fullscreen"))
   assert.equal(result.stdout, '{"address":"b","managed":"fullscreen"}')
-  assert.match(result.log, /target\.fullscreen == 2 and target\.fullscreen_client == 1/)
-  assert.equal(result.state.clients[0].fullscreen, 0)
-  assert.equal(result.state.clients[0].fullscreenClient, 0)
-  assert.equal(result.state.clients[1].fullscreen, 2)
-  assert.equal(result.state.clients[1].fullscreenClient, 1)
+  const ca = result.state.clients[0]
+  assert.equal(ca.floating, false)
+  assert.deepEqual(ca.tags, [])
+  const cb = result.state.clients[1]
+  assert.equal(cb.floating, true)
+  assert.ok(cb.tags.includes("focus-now-fs"))
 })
 
 test("sticky fullscreen preserves user-owned fullscreen windows", t => {
@@ -663,68 +725,77 @@ test("sticky fullscreen preserves user-owned fullscreen windows", t => {
   assert.equal(result.stdout, '{"address":"b","managed":"fullscreen"}')
   assert.equal(result.state.clients[0].fullscreen, 2)
   assert.equal(result.state.clients[0].fullscreenClient, 2)
-  assert.equal(result.state.clients[1].fullscreen, 2)
+  const cb = result.state.clients[1]
+  assert.equal(cb.floating, true)
+  assert.ok(cb.tags.includes("focus-now-fs"))
 })
 
 test("sticky fullscreen does not preserve managed fullscreen in near mode", t => {
-  const a = win("a", 0, 40, 500, 760, { fullscreen: 2, fullscreenClient: 1 })
+  const a = win("a", 0, 0, 1000, 800, { floating: true, tags: ["focus-now-fs"] })
   const b = win("b", 500, 40, 500, 760)
   const fx = fixture(t, workspaceState([a, b], { activewindow: b }))
   const result = runApply(fx, applyArgs(fx, "b", "a", "fullscreen", "near", false, true))
-  assert.match(result.log, /target\.fullscreen == 2 and target\.fullscreen_client == 1/)
-  assert.equal(result.state.clients[0].fullscreen, 0)
-  assert.equal(result.state.clients[0].fullscreenClient, 0)
+  assert.match(result.log, /action = "off"/)
+  assert.match(result.log, /-focus-now-fs/)
+  assert.equal(result.state.clients[0].floating, false)
+  assert.deepEqual(result.state.clients[0].tags, [])
 })
 
 test("refocusing a sticky fullscreen window re-tracks it as managed", t => {
+  // A stale real-fs window left by an older version is adopted and migrated
+  // to the geometric cover: the fs flag drops and the tag takes ownership.
   const a = win("a", 0, 40, 500, 760, { fullscreen: 2, fullscreenClient: 1 })
   const b = win("b", 500, 40, 500, 760, { fullscreen: 2, fullscreenClient: 1 })
   const fx = fixture(t, workspaceState([a, b], { activewindow: a }))
   const result = runApply(fx, applyArgs(fx, "a", "b", "fullscreen", "fullscreen", false, true))
   assert.equal(result.stdout, '{"address":"a","managed":"fullscreen"}')
-  assert.equal(result.state.clients[0].fullscreen, 2)
-  assert.equal(result.state.clients[0].fullscreenClient, 1)
+  const ca = result.state.clients[0]
+  assert.equal(ca.floating, true)
+  assert.ok(ca.tags.includes("focus-now-fs"))
   assert.equal(result.state.clients[1].fullscreen, 2)
   assert.equal(result.state.clients[1].fullscreenClient, 1)
 })
 
 test("near mode leaves managed fullscreen on other workspaces alone", t => {
-  const a = win("a", 0, 40, 500, 760, { fullscreen: 2, fullscreenClient: 1 })
+  const a = win("a", 0, 0, 1000, 800, { floating: true, tags: ["focus-now-fs"] })
   const b = win("b", 0, 40, 500, 760, { workspace: { id: 2, name: "2" } })
   const fx = fixture(t, workspaceState([a, b], {
     activewindow: b,
     activeworkspace: { id: 2, name: "2" }
   }))
   const result = runApply(fx, applyArgs(fx, "b"))
-  assert.equal(result.state.clients[0].fullscreen, 2)
-  assert.equal(result.state.clients[0].fullscreenClient, 1)
+  const ca = result.state.clients[0]
+  assert.equal(ca.floating, true)
+  assert.ok(ca.tags.includes("focus-now-fs"))
 })
 
 test("a managed window on another workspace keeps its state", t => {
-  const a = win("a", 0, 40, 500, 760, { fullscreen: 1, fullscreenClient: 1 })
+  const a = win("a", 0, 40, 1000, 760, { floating: true, tags: ["focus-now-max"] })
   const b = win("b", 0, 40, 500, 760, { workspace: { id: 2, name: "2" } })
   const fx = fixture(t, workspaceState([a, b], {
     activewindow: b,
     activeworkspace: { id: 2, name: "2" }
   }))
   const result = runApply(fx, applyArgs(fx, "b", "a", "maximized", "near"))
-  assert.doesNotMatch(result.log, /target\.fullscreen == 1 and target\.fullscreen_client == 1/)
-  assert.equal(result.state.clients[0].fullscreen, 1)
-  assert.equal(result.state.clients[0].fullscreenClient, 1)
+  assert.doesNotMatch(result.log, /window = "address:a", action = "off"/)
+  const ca = result.state.clients[0]
+  assert.equal(ca.floating, true)
+  assert.ok(ca.tags.includes("focus-now-max"))
 })
 
 test("a managed window on the same workspace is still cleared", t => {
-  const a = win("a", 0, 40, 500, 760, { fullscreen: 1, fullscreenClient: 1 })
+  const a = win("a", 0, 40, 1000, 760, { floating: true, tags: ["focus-now-max"] })
   const b = win("b", 500, 40, 500, 760)
   const fx = fixture(t, workspaceState([a, b], { activewindow: b }))
   const result = runApply(fx, applyArgs(fx, "b", "a", "maximized", "near"))
-  assert.match(result.log, /target\.fullscreen == 1 and target\.fullscreen_client == 1/)
-  assert.equal(result.state.clients[0].fullscreen, 0)
-  assert.equal(result.state.clients[0].fullscreenClient, 0)
+  assert.match(result.log, /action = "off"/)
+  assert.match(result.log, /-focus-now-max/)
+  assert.equal(result.state.clients[0].floating, false)
+  assert.deepEqual(result.state.clients[0].tags, [])
 })
 
 test("a cross-workspace apply stays silent so managed tracking survives", t => {
-  const a = win("a", 0, 40, 500, 760, { fullscreen: 1, fullscreenClient: 1 })
+  const a = win("a", 0, 40, 1000, 760, { floating: true, tags: ["focus-now-max"] })
   const b = win("b", 0, 40, 500, 760, { workspace: { id: 2, name: "2" } })
   const fx = fixture(t, workspaceState([a, b], {
     activewindow: b,
@@ -732,14 +803,16 @@ test("a cross-workspace apply stays silent so managed tracking survives", t => {
   }))
   const result = runApply(fx, applyArgs(fx, "b", "a", "maximized", "near"))
   assert.equal(result.stdout, "")
-  assert.equal(result.state.clients[0].fullscreen, 1)
-  assert.equal(result.state.clients[0].fullscreenClient, 1)
-  assert.equal(result.state.clients[1].fullscreen, 1)
-  assert.equal(result.state.clients[1].fullscreenClient, 1)
+  const ca = result.state.clients[0]
+  assert.equal(ca.floating, true)
+  assert.ok(ca.tags.includes("focus-now-max"))
+  const cb = result.state.clients[1]
+  assert.equal(cb.floating, true)
+  assert.ok(cb.tags.includes("focus-now-max"))
 })
 
 test("a cross-workspace multi-window apply also stays silent", t => {
-  const a = win("a", 0, 40, 500, 760, { fullscreen: 1, fullscreenClient: 1 })
+  const a = win("a", 0, 40, 1000, 760, { floating: true, tags: ["focus-now-max"] })
   const scratch = { id: -98, name: "special:scratchpad" }
   const b = win("b", 0, 40, 400, 760, { workspace: scratch })
   const c = win("c", 400, 40, 400, 760, { workspace: scratch })
@@ -752,10 +825,10 @@ test("a cross-workspace multi-window apply also stays silent", t => {
   }))
   const result = runApply(fx, applyArgs(fx, "b", "a", "maximized", "near"))
   assert.equal(result.stdout, "")
-  assert.equal(result.state.clients[0].fullscreen, 1)
-  assert.equal(result.state.clients[0].fullscreenClient, 1)
+  const ca = result.state.clients[0]
+  assert.equal(ca.floating, true)
+  assert.ok(ca.tags.includes("focus-now-max"))
 })
-
 test("a non-converging layout never reorders windows", t => {
   const a = win("a", 0, 40, 500, 760)
   const b = win("b", 500, 40, 500, 760)

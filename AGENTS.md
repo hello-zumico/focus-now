@@ -330,3 +330,33 @@ seconds of bar downtime). Other gotchas:
   shell, screenshot, revert, restart again.
 - Panel screenshots: `grim /tmp/x.png` then `magick /tmp/x.png -crop
   700x1080+1220+0 out.png` (panel sits bottom-right on a 1920x1080 eDP-1).
+
+## Managed cover (geometry fullscreen) invariants
+
+Fullscreen expansion mode does NOT use real compositor fullscreen — Hyprland
+renders any real fs above every layer surface, which hides omarchy toasts,
+and fs transitions on every focus switch correlated with a quickshell Qt
+teardown crash loop. Instead the cover is a floating window at the exact
+monitor rect (`focus-now-fs` tag) or work-area rect (`focus-now-max` tag);
+columns.lua registers a `hl.window_rule` on the fs tag that strips border +
+rounding so it reads as real fullscreen. Real user fullscreen is still
+detected and left alone.
+
+- `hl.dsp.window.float` takes `action = "on"|"off"|"toggle"` — an `enable`
+  key is silently ignored (eval returns ok, nothing happens). Same silent
+  acceptance for window selectors: `window = "address:<hex>"` needs the
+  FULL `0x...` address; a 6-char suffix matches nothing.
+- `hl.window_rule` fields are snake_case (`border_size`, `rounding`) —
+  `bordersize` throws "unknown field" at load.
+- Generated evals are lua source: a missing `end` makes `hyprctl eval`
+  fail, `lua()` throws, and the apply exits through emitRepairOnKill with
+  `managed:""` — the service then retries every second forever. The
+  `generated evals emit balanced lua blocks` test guards this.
+- `changefloatingmode` socket events carry a BARE hex address (no `0x`);
+  `hyprAddress()` must normalize before keying `managedFullscreenAddrs`,
+  or a user unfloat on a covered window falls through to requestRefresh
+  and gets instantly re-covered.
+- The user-release path (unfloat a covered window = hold expansion for
+  `fullscreenDelay`) keys on `coverStates`, seeded by BOTH the release
+  probe and the apply-emit handler — a probe alone can miss the window
+  between cover and unfloat.

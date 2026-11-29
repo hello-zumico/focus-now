@@ -236,8 +236,8 @@ test("compositor command generators carry the intended operation", () => {
 
 test("fullscreen cleanup commands distinguish target and other windows", () => {
   const clearTarget = M.clearManagedFullscreenEval("a", "fullscreen")
-  assert.match(clearTarget, /w\.address == "a"/)
-  assert.match(clearTarget, /target\.fullscreen == 2/)
+  assert.match(clearTarget, /c\.address == "a"/)
+  assert.match(clearTarget, /w\.fullscreen == 2/)
   assert.match(clearTarget, /internal = 0, client = 0/)
   const clearOthers = M.clearOtherFullscreenEval("a")
   assert.match(clearOthers, /other\.address ~= target\.address/)
@@ -248,7 +248,31 @@ test("unknown managed fullscreen modes are never treated as owned", () => {
   const managed = meta(win("a", 0, 0, 100, 100, { fullscreen: 1, fullscreenClient: 1 }))
   assert.equal(M.isManagedFullscreen(managed, "a", "unknown"), false)
   assert.equal(M.managedFullscreenApplies(managed, "a", "unknown", "near", true), false)
-  assert.match(M.managedFullscreenCondition("unknown"), /false/)
+  assert.doesNotMatch(M.managedOwnedCondition("unknown"), /fullscreen == /)
+})
+
+test("generated evals emit balanced lua blocks", () => {
+  // A missing `end` once made clearOtherFullscreenEval unparseable — the
+  // eval threw, the apply caught nothing until emit time, and fullscreen
+  // mode silently never expanded (the service kept retrying every second).
+  const balance = source => {
+    let opens = 0
+    for (const token of String(source).match(/\b(if|for|while|function)\b|\bthen\b|\bdo\b|\bend\b/g) || []) {
+      if (token === "then" || token === "do" || token === "function") opens++
+      else if (token === "end") opens--
+      // bare if/for/while are counted by their then/do — skip the keyword
+    }
+    return opens
+  }
+  const rect = { x: 0, y: 40, w: 1000, h: 760 }
+  assert.equal(balance(M.clearManagedFullscreenEval("a", "fullscreen")), 0)
+  assert.equal(balance(M.clearManagedFullscreenEval("a", "maximized")), 0)
+  assert.equal(balance(M.clearManagedFullscreenEval("a", "unknown")), 0)
+  assert.equal(balance(M.clearOtherFullscreenEval("a")), 0)
+  assert.equal(balance(M.clearAllManagedFullscreenEval()), 0)
+  assert.equal(balance(M.setManagedCoverEval("a", rect, "focus-now-fs")), 0)
+  assert.equal(balance(M.setManagedFullscreenEval("a", rect)), 0)
+  assert.equal(balance(M.setManagedMaximizedEval("a", rect)), 0)
 })
 
 test("active floating workspace detection checks tags and saved layout modes", () => {

@@ -194,35 +194,42 @@ test("managed fullscreen ownership is distinguished from user state", () => {
 })
 
 test("managed fullscreen cleanup only matches the owned state", () => {
-  assert.match(M.clearManagedFullscreenEval("a", "maximized"), /fullscreen == 1 and target\.fullscreen_client == 1/)
-  assert.match(M.clearManagedFullscreenEval("a", "fullscreen"), /fullscreen == 2 and target\.fullscreen_client == 1/)
-  assert.match(M.clearManagedFullscreenEval("a", "unknown"), /owned or false then/)
-  // The +focus-now-fs tag is the durable ownership marker: set on manage,
-  // stripped on every clear, and itself enough to authorize the clear when
-  // the fs signature was wiped by a compositor restart.
-  assert.match(M.setManagedFullscreenEval("a"), /tag = "\+focus-now-fs"/)
-  assert.match(M.setManagedMaximizedEval("a"), /tag = "\+focus-now-fs"/)
+  assert.match(M.clearManagedFullscreenEval("a", "maximized"), /w\.fullscreen == 1 and w\.fullscreen_client == 1/)
+  assert.match(M.clearManagedFullscreenEval("a", "fullscreen"), /w\.fullscreen == 2 and w\.fullscreen_client == 1/)
+  assert.match(M.clearManagedFullscreenEval("a", "unknown"), /focus-now-fs/)
+  assert.doesNotMatch(M.managedOwnedCondition("unknown"), /fullscreen == /)
+  // The cover tags are the durable ownership markers: set on manage,
+  // stripped on every clear, and themselves enough to authorize the clear
+  // when service-side tracking was dropped by a shell restart.
+  assert.match(M.setManagedFullscreenEval("a", { x: 0, y: 0, w: 1000, h: 800 }), /tag = "\+focus-now-fs"/)
+  assert.match(M.setManagedMaximizedEval("a", { x: 0, y: 40, w: 1000, h: 760 }), /tag = "\+focus-now-max"/)
   assert.match(M.clearManagedFullscreenEval("a", "fullscreen"), /tag = "-focus-now-fs"/)
   assert.match(M.clearManagedFullscreenEval("a", "fullscreen"), /t == "focus-now-fs"/)
   assert.match(M.clearOtherFullscreenEval("a"), /tag = "-focus-now-fs"/)
+  assert.match(M.clearManagedFullscreenEval("a", "fullscreen"), /action = "off"/)
   assert.equal(M.managedFullscreenModeOf(meta(win("a", 0, 0, 100, 100, { fullscreen: 2, fullscreenClient: 0 }))), "fullscreen")
   assert.equal(M.managedFullscreenModeOf(meta(win("a", 0, 0, 100, 100, { fullscreen: 1, fullscreenClient: 0 }))), "maximized")
+  assert.equal(M.managedFullscreenModeOf(meta(win("a", 0, 0, 100, 100, { tags: ["focus-now-fs"] }))), "fullscreen")
+  assert.equal(M.managedFullscreenModeOf(meta(win("a", 0, 0, 100, 100, { tags: ["focus-now-max"] }))), "maximized")
   assert.equal(M.managedFullscreenModeOf(meta(win("a", 0, 0, 100, 100, { fullscreen: 0 }))), "")
 })
 
 test("managed fullscreen states are reused only for the requested mode", () => {
   const maximized = meta(win("a", 0, 40, 500, 760, { fullscreen: 1, fullscreenClient: 1 }))
   const fullscreen = meta(win("a", 0, 40, 500, 760, { fullscreen: 2, fullscreenClient: 1 }))
+  const coverMax = meta(win("a", 0, 40, 500, 760, { floating: true, tags: ["focus-now-max"] }))
   assert.equal(M.managedFullscreenApplies(maximized, "a", "maximized", "near", true), true)
   assert.equal(M.managedFullscreenApplies(maximized, "a", "maximized", "near", false), false)
   assert.equal(M.managedFullscreenApplies(maximized, "a", "maximized", "fullscreen", true), false)
   assert.equal(M.managedFullscreenApplies(fullscreen, "a", "fullscreen", "fullscreen", false), true)
   assert.equal(M.managedFullscreenApplies(fullscreen, "a", "fullscreen", "near", false), false)
-  assert.match(M.setManagedMaximizedEval("a"), /internal = 1, client = 1/)
-  // The eval re-counts live workspace windows before maximizing so a stale
-  // clients snapshot cannot wrongly maximize a window that has siblings.
-  assert.match(M.setManagedMaximizedEval("a"), /get_workspace_windows/)
-  assert.match(M.setManagedMaximizedEval("a"), /siblings <= 1/)
+  assert.equal(M.managedFullscreenApplies(coverMax, "a", "maximized", "near", true), true)
+  const wa = { x: 0, y: 40, w: 1000, h: 760 }
+  assert.match(M.setManagedMaximizedEval("a", wa), /window\.float/)
+  // The eval re-counts live workspace windows before covering so a stale
+  // clients snapshot cannot wrongly expand a window that has siblings.
+  assert.match(M.setManagedMaximizedEval("a", wa), /get_workspace_windows/)
+  assert.match(M.setManagedMaximizedEval("a", wa), /siblings <= 1/)
 })
 
 test("a focused window in a shared edge column resizes its own boundary", () => {

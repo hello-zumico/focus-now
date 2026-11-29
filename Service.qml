@@ -69,6 +69,7 @@ Item {
   property string managedMode: ""
   property var managedFullscreenAddrs: ({})
   property var fullscreenStates: ({})
+  property var coverStates: ({})
   property var ruleReassertedAt: ({})
   property double expandHoldUntil: 0
   property string heldAddress: ""
@@ -986,7 +987,8 @@ Item {
   // that lost its fs would let a later user fullscreen look plugin-owned.
   function stripFsTag(address) {
     fsTagStripProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "eval",
-      'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:' + String(address) + '", tag = "-focus-now-fs" }))']
+      'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:' + String(address) + '", tag = "-focus-now-fs" })); ' +
+      'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:' + String(address) + '", tag = "-focus-now-max" }))']
     fsTagStripProc.running = false
     fsTagStripProc.running = true
   }
@@ -1194,6 +1196,7 @@ Item {
         if (!root || root.destroyed || !root.ipcOwner) return
         var clients = Model.parseClients(text)
         var next = {}
+        var nextCover = {}
         var exited = false
         for (var address in clients) {
           var win = clients[address]
@@ -1215,8 +1218,23 @@ Item {
             stripFsTag(address)
           }
           next[address] = current
+          // The geometric cover's release path: a managed window that user-
+          // unfloated while still tagged. Plugin clears strip the tag in the
+          // same eval, so a tag-less unfloat is our own and only drops
+          // tracking.
+          var stillTagged = Model.hasTag(win, "focus-now-fs") || Model.hasTag(win, "focus-now-max")
+          if (wasManaged && root.coverStates[address] === true && !win.floating && stillTagged) {
+            root.managedFullscreenAddrs[address] = false
+            stripFsTag(address)
+            root.expandHoldUntil = Date.now() + root.config.fullscreenDelay
+            root.log("managed cover released by user; expansion held")
+          } else if (wasManaged && root.coverStates[address] === true && !win.floating && !stillTagged) {
+            root.managedFullscreenAddrs[address] = false
+          }
+          nextCover[address] = !!win.floating && stillTagged
         }
         root.fullscreenStates = next
+        root.coverStates = nextCover
         // Leaving fullscreen keeps the same window focused, so no activewindow
         // event fires and the shrunken window is never re-expanded. Probe the
         // active window; for a managed release the hold just armed above makes
@@ -1539,6 +1557,18 @@ Item {
             var tracked = root.managedFullscreenAddrs
             tracked[String(result.address)] = true
             root.managedFullscreenAddrs = tracked
+            // Seed the cover map from the emit too — a probe may not run
+            // while the window is covered, and the release check needs this
+            // true to tell a user unfloat from our own clear.
+            var covered = root.coverStates
+            covered[String(result.address)] = true
+            root.coverStates = covered
+          } else {
+            var cleared = root.coverStates
+            if (cleared[String(result.address)]) {
+              cleared[String(result.address)] = false
+              root.coverStates = cleared
+            }
           }
           root.startFloatingHoverMonitor()
           // An apply can exit with a workspace still mid-repair (cooldowns
@@ -1729,7 +1759,13 @@ Item {
         return
       }
       if (eventName === "changefloatingmode") {
-        if (address) root.requestRefresh(address)
+        // An unfloat on a covered (managed) window is the geometric cover's
+        // release path — route it through the same probe that detects a user
+        // leaving managed fullscreen, or the apply would re-cover instantly.
+        // The event address is bare hex; tracked keys carry the 0x prefix.
+        var floatAddress = root.hyprAddress(address)
+        if (root.ipcOwner && floatAddress && root.managedFullscreenAddrs[floatAddress] === true) fullscreenReleaseDebounce.restart()
+        else if (floatAddress) root.requestRefresh(floatAddress)
         else snapshotProbe.running = true
         return
       }

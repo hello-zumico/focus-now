@@ -382,6 +382,15 @@ local function register_pop_rule()
     border_color = pair,
     enabled = c ~= nil,
   })
+  -- Cover expansion (fullscreen mode) floats the window over the layout at
+  -- an exact monitor rect; the tag strips border and rounding so the cover
+  -- reads as real fullscreen. Lifts automatically when the tag drops.
+  hl.window_rule({
+    name = "focus-now-cover",
+    match = { tag = "focus-now-fs" },
+    border_size = 0,
+    rounding = 0,
+  })
 end
 register_pop_rule()
 

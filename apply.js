@@ -242,9 +242,21 @@ function allowManagedMode(target, clients) {
   return true
 }
 
-function applyFullscreenMode() {
+function applyFullscreenMode(target) {
+  // An already-covered window re-covers (idempotent: same rect, tag already
+  // set). Only an UNMANAGED float keeps the floating expansion path —
+  // covering a user-floated window would re-tile it on clear, stealing the
+  // user's floating choice.
+  const covered = target ? Model.managedFullscreenModeOf(target) : ""
+  if (target && target.floating && !covered) {
+    const savedRectangle = previousAddress === requestedAddress ? Model.parseManagedFloating(previousMode) : null
+    const applied = applyFloatingMode(target)
+    emit(savedRectangle ? previousMode : (applied ? Model.managedFloatingMode(target) : ""))
+    return
+  }
+  const mon = target ? Model.monitorForWindow(target, monitors()) : null
   if (!stickyFullscreen) lua(Model.clearOtherFullscreenEval(requestedAddress))
-  lua(Model.setManagedFullscreenEval(requestedAddress))
+  if (mon) lua(Model.setManagedFullscreenEval(requestedAddress, { x: mon.x, y: mon.y, w: mon.w, h: mon.h }))
   emit("fullscreen")
 }
 
@@ -2653,12 +2665,28 @@ try {
     lua("if focus_now_set_hover_release then focus_now_set_hover_release(false) end")
 
   if (expandMode === "fullscreen" && !releaseLayout) {
-    applyFullscreenMode()
+    applyFullscreenMode(targetWindow)
     process.exit(0)
   }
 
   lua(Model.clearOtherFullscreenEval(requestedAddress))
   let postClear = snapshot()
+  const coverMode = targetWindow ? Model.managedFullscreenModeOf(targetWindow) : ""
+  if (coverMode && expandMode !== "fullscreen") {
+    // A managed cover under a non-fullscreen mode: keep maximized while the
+    // workspace is otherwise empty, else unfloat it back into the layout so
+    // the normal expansion plans against the real tree.
+    const all = Model.workspaceWindows(postClear, targetWindow, true)
+      .filter(w => w.address !== requestedAddress)
+    const others = includeFloating ? all
+      : all.filter(w => !w.floating || Model.managedFullscreenModeOf(w) !== "")
+    if (coverMode === "maximized" && expandMode === "near" && others.length === 0) {
+      emit("maximized")
+      process.exit(0)
+    }
+    lua(Model.clearManagedFullscreenEval(requestedAddress, coverMode))
+    postClear = snapshot()
+  }
   if (targetWindow && !targetWindow.floating && layoutName(initial) === "dwindle") {
     // Damage the size path cannot deliver out of is a broken tree, not a
     // size problem: a leaf under a collapsed split re-damages after every
@@ -2776,14 +2804,15 @@ try {
     // so managed maximize adds real fullscreen (and its take-over churn when
     // the next window opens) for zero visual difference.
     if (!isLuaManagedLayout(layoutName(postClear))) {
-      lua(Model.setManagedMaximizedEval(requestedAddress))
+      const mon = Model.monitorForWindow(targetWindow, monitors())
+      if (mon) lua(Model.setManagedMaximizedEval(requestedAddress, mon.wa))
       // The eval re-verifies the sibling count atomically; if a new window
       // arrived between the snapshot and the dispatch it skips the maximize.
-      // Only record managed state when the window actually reached fs=1 — a
+      // Only record managed state when the window actually got covered — a
       // vetoed maximize falls through to the normal layout apply below.
       const settled = snapshot()
       const now = settled[requestedAddress]
-      if (now && (now.fullscreenMode || 0) === 1) {
+      if (now && Model.hasTag(now, "focus-now-max")) {
         emit("maximized")
         process.exit(0)
       }

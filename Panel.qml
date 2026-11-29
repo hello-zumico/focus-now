@@ -316,6 +316,39 @@ Panel {
             colorValue: root.cfg.popup.color !== "" ? root.cfg.popup.color : "#00000000"
             onCommitted: function(v) { if (root.service) root.service.setPopupColor(v) }
           }
+
+          PanelSeparator { foreground: root.bar.foreground }
+
+          PanelSectionHeader {
+            text: strings.t("section.blur")
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+          }
+
+          ToggleRow {
+            label: strings.t("blur.enable")
+            hint: strings.t("blur.enable.hint")
+            checked: root.cfg.blur.enabled
+            onSwitched: if (root.service) root.service.setBlurEnabled(!root.cfg.blur.enabled)
+          }
+
+          StepperRow {
+            visible: root.cfg.blur.enabled
+            label: strings.t("blur.size")
+            hint: strings.t("blur.size.hint")
+            value: root.cfg.blur.size + " px"
+            onDecrease: if (root.service) root.service.stepBlurSize(-1)
+            onIncrease: if (root.service) root.service.stepBlurSize(1)
+          }
+
+          StepperRow {
+            visible: root.cfg.blur.enabled
+            label: strings.t("blur.passes")
+            hint: strings.t("blur.passes.hint")
+            value: String(root.cfg.blur.passes)
+            onDecrease: if (root.service) root.service.stepBlurPasses(-1)
+            onIncrease: if (root.service) root.service.stepBlurPasses(1)
+          }
         }
 
         Column {

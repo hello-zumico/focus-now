@@ -373,6 +373,20 @@ test("popup normalization defaults off and normalizes the pop border color", () 
     { onOpen: true, color: "#ff5555" })
 })
 
+test("blur normalization defaults off and clamps size/passes", () => {
+  assert.deepEqual(M.normalizeBlur(undefined), { enabled: false, size: 8, passes: 1 })
+  assert.deepEqual(M.normalizeBlur("nope"), { enabled: false, size: 8, passes: 1 })
+  assert.deepEqual(M.normalizeBlur({ enabled: true, size: 24, passes: 3 }),
+    { enabled: true, size: 24, passes: 3 })
+  assert.deepEqual(M.normalizeBlur({ enabled: true, size: 500, passes: 0 }),
+    { enabled: true, size: 100, passes: 1 })
+  assert.deepEqual(M.normalizeConfig({}).blur, { enabled: false, size: 8, passes: 1 })
+  assert.equal(M.stepBlurSize(8, 1), 10)
+  assert.equal(M.stepBlurSize(1, -1), 1)
+  assert.equal(M.stepBlurPasses(8, 1), 8)
+  assert.equal(M.stepBlurPasses(1, -1), 1)
+})
+
 test("per-workspace floating multipliers override the globals per field", () => {
   const cols = M.normalizeColumns({
     "2": { enabled: true, base: "floating", floating: { widthMultiplier: 0.6 } },

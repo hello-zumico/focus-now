@@ -101,6 +101,22 @@ function stepCollapseSize(value, direction) {
   return clamp(normalizeCollapseSize(value) + (direction < 0 ? -1 : 1) * COLLAPSE_SIZE_STEP, COLLAPSE_SIZE_MIN, COLLAPSE_SIZE_MAX)
 }
 
+function normalizeBlurSize(value) {
+  return clamp(Math.round(numberOr(value, 8)), 1, 100)
+}
+
+function stepBlurSize(value, direction) {
+  return clamp(normalizeBlurSize(value) + (direction < 0 ? -1 : 1) * 2, 1, 100)
+}
+
+function normalizeBlurPasses(value) {
+  return clamp(Math.round(numberOr(value, 1)), 1, 8)
+}
+
+function stepBlurPasses(value, direction) {
+  return clamp(normalizeBlurPasses(value) + (direction < 0 ? -1 : 1), 1, 8)
+}
+
 // Per-workspace layout presets keyed by workspace name ("2",
 // "special:scratchpad"). Each entry: { enabled, open:"horizontal"|"vertical",
 // base:"dwindle"|"scrolling"|"floating", mode:"mix"|"columns"|"rows",
@@ -195,6 +211,15 @@ function normalizePopup(source) {
   return {
     onOpen: src.onOpen === true,
     color: normalizeColor(src.color, "")
+  }
+}
+
+function normalizeBlur(source) {
+  var src = source && typeof source === "object" && !Array.isArray(source) ? source : {}
+  return {
+    enabled: src.enabled === true,
+    size: normalizeBlurSize(src.size),
+    passes: normalizeBlurPasses(src.passes)
   }
 }
 
@@ -301,6 +326,7 @@ function normalizeConfig(raw) {
     columns: normalizeColumns(source.columns),
     groups: normalizeGroups(source.groups),
     popup: normalizePopup(source.popup),
+    blur: normalizeBlur(source.blur),
     colorHistory: normalizeColorHistory(source.colorHistory),
     hoverDelay: normalizeHoverDelay(source.hoverDelay),
     fullscreenDelay: normalizeFullscreenDelay(source.fullscreenDelay),
@@ -1074,6 +1100,11 @@ if (typeof module !== "undefined") {
     normalizeColumns: normalizeColumns,
     normalizeGroups: normalizeGroups,
     normalizePopup: normalizePopup,
+    normalizeBlur: normalizeBlur,
+    normalizeBlurSize: normalizeBlurSize,
+    stepBlurSize: stepBlurSize,
+    normalizeBlurPasses: normalizeBlurPasses,
+    stepBlurPasses: stepBlurPasses,
     normalizeColorHistory: normalizeColorHistory,
     normalizeColor: normalizeColor,
     toHlColor: toHlColor,

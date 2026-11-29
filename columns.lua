@@ -314,6 +314,12 @@ local function column_opts()
     on_open = pblock:match('"onOpen"%s*:%s*true') ~= nil,
     color = pblock:match('"color"%s*:%s*"(#[0-9a-fA-F]+)"') or "",
   }
+  local bblock = text:match('"blur"%s*:%s*(%b{})') or ""
+  opts_blur = {
+    enabled = bblock:match('"enabled"%s*:%s*true') ~= nil,
+    size = tonumber(bblock:match('"size"%s*:%s*(%d+)')) or 8,
+    passes = tonumber(bblock:match('"passes"%s*:%s*(%d+)')) or 1,
+  }
   local block = text:match('"columns"%s*:%s*(%b{})')
   local out = {}
   if block then
@@ -373,6 +379,25 @@ local function register_pop_rule()
   })
 end
 register_pop_rule()
+
+-- "Blur on non-focused" needs no per-window rule: unfocused windows are
+-- translucent (inactive_opacity < 1) so decoration blur shows through them
+-- while the opaque focused window stays clear. Applied at load because a
+-- compositor reload re-runs every config module and can reset
+-- decoration.blur.enabled; synced live by the service via this setter.
+function focus_now_set_blur(enabled, size, passes)
+  opts_blur = {
+    enabled = enabled == true,
+    size = tonumber(size) or 8,
+    passes = tonumber(passes) or 1,
+  }
+  if opts_enabled and opts_blur.enabled then
+    hl.config({ decoration = { blur = { enabled = true, size = opts_blur.size, passes = opts_blur.passes } } })
+  else
+    hl.config({ decoration = { blur = { enabled = false } } })
+  end
+end
+focus_now_set_blur(opts_blur.enabled, opts_blur.size, opts_blur.passes)
 
 -- Columns are the default tiled layout; per-workspace rules can still pin
 -- specific workspaces (and the panel's off-toggle writes a dwindle rule, its

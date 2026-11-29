@@ -113,7 +113,7 @@ Item {
   // The config-load path sets rawConfig before configLoaded, so the first
   // group-look sync can run before its own guard is satisfied — re-run when
   // the flag lands.
-  onConfigLoadedChanged: if (configLoaded) { syncGroupLook(); syncPopup() }
+  onConfigLoadedChanged: if (configLoaded) { syncGroupLook(); syncPopup(); syncBlur() }
 
   onConfigChanged: {
     if (!root.ipcOwner) return
@@ -121,6 +121,7 @@ Item {
     syncBridges()
     syncGroupLook()
     syncPopup()
+    syncBlur()
     if (!config.enabled) {
       root.clearManagedWindow()
       pendingAddress = ""
@@ -220,6 +221,30 @@ Item {
   }
   function setPopupOnOpen(value) { setPopupOption({ onOpen: !!value }) }
   function setPopupColor(value) { setPopupOption({ color: String(value || "") }) }
+
+  function setBlurOption(patch) {
+    var merged = Object.assign({}, (rawConfig && rawConfig.blur) || {}, patch || {})
+    saveConfig({ blur: merged })
+    syncBlur()
+  }
+  function setBlurEnabled(value) { setBlurOption({ enabled: !!value }) }
+  function setBlurSize(value) { setBlurOption({ size: Model.normalizeBlurSize(value) }) }
+  function stepBlurSize(direction) { setBlurOption({ size: Model.stepBlurSize(config.blur.size, direction) }) }
+  function setBlurPasses(value) { setBlurOption({ passes: Model.normalizeBlurPasses(value) }) }
+  function stepBlurPasses(direction) { setBlurOption({ passes: Model.stepBlurPasses(config.blur.passes, direction) }) }
+
+  // Same live-write problem as opts_popup: opts_blur is parsed once at
+  // module load, so the eval updates it and applies the decoration config
+  // — no reload needed for the toggle or either stepper.
+  function syncBlur() {
+    if (!root.ipcOwner || root.destroyed || !root.configLoaded) return
+    var b = config.blur
+    blurSyncProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "eval",
+      'if focus_now_set_blur then focus_now_set_blur('
+      + ((config.enabled && b.enabled) ? "true" : "false") + ',' + b.size + ',' + b.passes + ') end']
+    blurSyncProc.running = false
+    blurSyncProc.running = true
+  }
 
   // Mirrors the tag-matched border rule columns.lua registers at load so a
   // color edit applies without a compositor reload — and updates the
@@ -1262,6 +1287,10 @@ Item {
   }
 
   Process {
+    id: blurSyncProc
+  }
+
+  Process {
     id: collapseProc
   }
 
@@ -1786,6 +1815,13 @@ Item {
     function collapseSize(value: string): string { root.setCollapseSize(Number(value)); return String(root.config.collapseSize) }
     function collapseSizeUp(): string { root.stepCollapseSize(1); return String(root.config.collapseSize) }
     function collapseSizeDown(): string { root.stepCollapseSize(-1); return String(root.config.collapseSize) }
+    function blurEnabled(value: string): string { root.setBlurEnabled(value === "on" || value === "true" || value === "1"); return String(root.config.blur.enabled) }
+    function blurSize(value: string): string { root.setBlurSize(Number(value)); return String(root.config.blur.size) }
+    function blurSizeUp(): string { root.stepBlurSize(1); return String(root.config.blur.size) }
+    function blurSizeDown(): string { root.stepBlurSize(-1); return String(root.config.blur.size) }
+    function blurPasses(value: string): string { root.setBlurPasses(Number(value)); return String(root.config.blur.passes) }
+    function blurPassesUp(): string { root.stepBlurPasses(1); return String(root.config.blur.passes) }
+    function blurPassesDown(): string { root.stepBlurPasses(-1); return String(root.config.blur.passes) }
     function hoverDelay(value: string): string { root.setHoverDelay(Number(value)); return String(root.config.hoverDelay) }
     function hoverDelayUp(): string { root.stepHoverDelay(1); return String(root.config.hoverDelay) }
     function hoverDelayDown(): string { root.stepHoverDelay(-1); return String(root.config.hoverDelay) }

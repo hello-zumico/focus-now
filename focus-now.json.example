@@ -12,6 +12,11 @@
   "mouseRefocus": false,
   "animate": true,
   "animateSpeed": 0,
+  "blur": {
+    "enabled": false,
+    "size": 8,
+    "passes": 1
+  },
   "columns": {
     "2": {
       "enabled": true,

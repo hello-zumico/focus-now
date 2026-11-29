@@ -244,14 +244,14 @@ function allowManagedMode(target, clients) {
 
 function applyFullscreenMode(target) {
   // An already-covered window re-covers (idempotent: same rect, tag already
-  // set). Only an UNMANAGED float keeps the floating expansion path —
-  // covering a user-floated window would re-tile it on clear, stealing the
-  // user's floating choice.
+  // set). An UNMANAGED float is left at the user's own rect: covering it
+  // would re-tile it on clear (stealing the float), and hover-expanding it
+  // produced managed-floating state that no marker identified — a float the
+  // plugin secretly owned. Floats stay the user's; only tiled windows get
+  // covered.
   const covered = target ? Model.managedFullscreenModeOf(target) : ""
   if (target && target.floating && !covered) {
-    const savedRectangle = previousAddress === requestedAddress ? Model.parseManagedFloating(previousMode) : null
-    const applied = applyFloatingMode(target)
-    emit(savedRectangle ? previousMode : (applied ? Model.managedFloatingMode(target) : ""))
+    emit("")
     return
   }
   const mon = target ? Model.monitorForWindow(target, monitors()) : null

@@ -483,6 +483,19 @@ test("a managed fullscreen window is idempotent in fullscreen mode", t => {
   assert.ok(result.state.clients[0].tags.includes("focus-now-fs"))
 })
 
+test("fullscreen mode leaves an unmanaged floating window at the user's rect", t => {
+  // Floating windows are the user's — fullscreen mode must not cover them
+  // (the clear would steal the float) nor hover-expand them into managed
+  // state no marker can identify.
+  const a = win("a", 200, 200, 640, 400, { floating: true })
+  const fx = fixture(t, workspaceState([a]))
+  const result = runApply(fx, applyArgs(fx, "a", "", "", "fullscreen"))
+  assert.equal(result.stdout, '{"address":"a","managed":""}')
+  assert.doesNotMatch(result.log, /tag = "\+focus-now-fs"/)
+  assert.equal(result.state.clients[0].floating, true)
+  assert.deepEqual(result.state.clients[0].size, [640, 400])
+})
+
 test("fullscreen mode upgrades a managed maximized window without toggling", t => {
   const a = win("a", 0, 40, 1000, 760, { floating: true, tags: ["focus-now-max"] })
   const fx = fixture(t, workspaceState([a]))

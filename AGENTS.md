@@ -360,3 +360,8 @@ detected and left alone.
   `fullscreenDelay`) keys on `coverStates`, seeded by BOTH the release
   probe and the apply-emit handler — a probe alone can miss the window
   between cover and unfloat.
+- Floating windows are left alone in fullscreen mode — never covered (the
+  clear would steal the user's float) and never hover-expanded into
+  managed-floating state (invisible ownership, no marker). Only tiled
+  windows get covered; the floating-share expansion remains opt-in via
+  `includeFloating` in other modes.

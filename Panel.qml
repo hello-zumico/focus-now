@@ -274,6 +274,14 @@ Panel {
             onSwitched: if (root.service) root.service.setMouseRefocus(!root.cfg.mouseRefocus)
           }
 
+          PanelSeparator { foreground: root.bar.foreground }
+
+          PanelSectionHeader {
+            text: strings.t("section.animation")
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+          }
+
           ToggleRow {
             label: strings.t("behavior.animate")
             hint: strings.t("behavior.animate.hint")
@@ -291,6 +299,12 @@ Panel {
           }
 
           PanelSeparator { foreground: root.bar.foreground }
+
+          PanelSectionHeader {
+            text: strings.t("section.popup")
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+          }
 
           ToggleRow {
             label: strings.t("behavior.popup")

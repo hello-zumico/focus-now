@@ -135,22 +135,12 @@ Item {
     var merged = Object.assign({}, rawConfig || {}, patch || {})
     var normalized = Model.normalizeConfig(merged)
     rawConfig = merged
-    configFile.setText(JSON.stringify({
-      enabled: normalized.enabled,
-      hoverFocus: normalized.hoverFocus,
-      expandMode: normalized.expandMode,
-      widthMultiplier: normalized.widthMultiplier,
-      heightMultiplier: normalized.heightMultiplier,
-      collapseSize: normalized.collapseSize,
-      hoverDelay: normalized.hoverDelay,
-      fullscreenDelay: normalized.fullscreenDelay,
-      includeFloating: normalized.includeFloating,
-      stickyFullscreen: normalized.stickyFullscreen,
-      mouseRefocus: normalized.mouseRefocus,
-      animate: normalized.animate,
-      animateSpeed: normalized.animateSpeed,
-      columns: normalized.columns
-    }, null, 2) + "\n")
+    // Normalized values overwrite merged's for every managed field, but keys
+    // the normalizer doesn't know (popup, colorHistory, future fields) must
+    // survive — a fixed key list silently dropped them on the next save.
+    var out = Object.assign({}, merged, normalized)
+    delete out.bins
+    configFile.setText(JSON.stringify(out, null, 2) + "\n")
   }
 
   // The lua module reads `enabled` only at load — without a reload the
@@ -236,9 +226,12 @@ Item {
   function syncPopColor() {
     if (!root.ipcOwner || root.destroyed || !root.configLoaded) return
     var c = Model.toHlColor(config.popup.color)
+    // border_color is "active inactive" — the pop marker must not fade on
+    // focus loss, so both states get the configured color.
+    var ruleColor = c ? (c + " " + c) : "rgba(00000000) rgba(00000000)"
     popColorProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "eval",
       'hl.window_rule({name="focus-now-pop-border",match={tag="pop"},border_color="'
-      + (c || "rgba(00000000)") + '",enabled=' + (c ? "true" : "false") + '})']
+      + ruleColor + '",enabled=' + (c ? "true" : "false") + '})']
     popColorProc.running = false
     popColorProc.running = true
   }

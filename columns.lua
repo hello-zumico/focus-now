@@ -340,6 +340,8 @@ config_cache = column_opts()
 -- Tag matches re-evaluate on tag changes, so the color appears the moment
 -- pop_window_out tags and disappears on -pop — no per-window prop to undo.
 -- Always register: enabled=false clears the rule a previous config set.
+-- border_color takes two colors (active, inactive) — the pop marker must
+-- survive focus loss, so both states get the same color.
 local function pop_border_color()
   local c = opts_popup and opts_popup.color or ""
   if c:sub(1, 1) ~= "#" then return nil end
@@ -350,7 +352,7 @@ local function register_pop_rule()
   hl.window_rule({
     name = "focus-now-pop-border",
     match = { tag = "pop" },
-    border_color = c or "rgba(00000000)",
+    border_color = (c or "rgba(00000000)") .. " " .. (c or "rgba(00000000)"),
     enabled = c ~= nil,
   })
 end

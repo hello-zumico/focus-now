@@ -293,15 +293,32 @@ function applyFloatingMode(target) {
 
 // Popped-out windows expand on focus alone — unlike includeFloating hover
 // expansion, the pop was an explicit opt into managed floating, so no
-// pointer-inside gate applies.
+// pointer-inside gate applies. Returns "dispatched" when a resize eval went
+// out, "placed" when the window already sat at the target, false otherwise.
 function applyPopExpansion(current) {
   options.columns = columnsCfg()
   const area = Model.floatingTarget(current, monitors(), options, floatingWorkspaceName(current))
   const rectangle = Model.floatingPlacement(current, area, cursor())
   if (!rectangle) return false
-  if (placedAlready(current, rectangle)) return true
+  if (placedAlready(current, rectangle)) return "placed"
   lua(Model.floatingResizeEval(requestedAddress, rectangle))
-  return true
+  return "dispatched"
+}
+
+// The omarchy-hyprland-window-pop sequence (float → resize → move → center →
+// pin → tag) takes ~1-2s; a resize dispatched mid-sequence can be dropped,
+// leaving the window at the script's 1300x900 until the next focus event.
+// Schedule one detached re-apply — placedAlready makes it a no-op once the
+// expand landed, and the poprecheck marker keeps the retry from chaining.
+function schedulePopReapply() {
+  if (process.argv.includes("poprecheck")) return
+  const argv = process.argv.slice(2)
+  argv[6] = ""
+  argv[7] = ""
+  argv.push("poprecheck")
+  const quote = s => "'" + String(s).replace(/'/g, "'\\''") + "'"
+  const cmd = "sleep 2 && exec " + [process.execPath, process.argv[1]].concat(argv).map(quote).join(" ")
+  try { lua("hl.exec_cmd(" + JSON.stringify(cmd) + ")") } catch (_) {}
 }
 
 function applyScrollingMode() {
@@ -2658,6 +2675,7 @@ try {
   if (current && current.floating && Model.hasTag(current, "pop")) {
     const applied = applyPopExpansion(current)
     trace("POP-EXPAND " + requestedAddress.slice(-6) + " " + JSON.stringify({ applied, w: current.w, h: current.h }))
+    if (applied === "dispatched") schedulePopReapply()
     emit("")
     process.exit(0)
   }

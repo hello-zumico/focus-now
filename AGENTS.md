@@ -160,6 +160,28 @@ Floating expansion share is per-workspace: `columns.<ws>.floating =
 name and loads `columns` from `focus-now.json` itself (options argv only
 carries the globals).
 
+## Pop border + config persistence invariants
+
+`hl.window_rule`'s `border_color` is a two-color string
+`"<active> <inactive>"` — a single color only paints the focused border.
+The pop marker (`register_pop_rule`, mirrored by the service's
+`syncPopColor`) writes the configured color twice so the highlight
+survives focus loss. Gradient-table form `{colors=, angle=}` is accepted
+too but is still active-only; `{active=, inactive=}` is rejected.
+
+`saveConfig` must write `Object.assign({}, merged, normalized)` minus the
+synthetic `bins` — a fixed key list silently drops every key the writer
+didn't know (`popup`, `colorHistory`, `floating` overrides vanished on
+the next unrelated save).
+
+Pop-expansion has a settle race: the omarchy pop script's own
+float/resize/center/pin/tag sequence runs ~1-2s and can swallow an
+expand dispatched mid-sequence. A dispatched pop expand schedules one
+detached re-apply via `hl.exec_cmd("sleep 2 && exec node apply.js …")`
+(poprecheck marker prevents chaining; placedAlready makes it a no-op
+once placed). `hyprctl reload` strips floating/pin/pop tags — pops
+must be recreated to test pop paths after any reload.
+
 ## base/mode config invariant
 
 `columns.<ws>.base` wins over `mode` in the desired-layout computation —

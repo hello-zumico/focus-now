@@ -193,46 +193,13 @@ Panel {
             onSwitched: root.setExpansion("near", !checked)
           }
 
-          Column {
+          StepperRow {
             visible: root.cfg.expandMode === "near"
-            width: parent.width
-            spacing: Style.space(10)
-
-            PanelSectionHeader {
-              text: strings.t("section.multipliers")
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
-            }
-
-            StepperRow {
-              label: strings.t("row.width")
-              hint: strings.t("row.width.hint")
-              value: root.percent(root.cfg.widthMultiplier)
-              onDecrease: if (root.service) root.service.stepWidth(-1)
-              onIncrease: if (root.service) root.service.stepWidth(1)
-            }
-
-            StepperRow {
-              label: strings.t("row.height")
-              hint: strings.t("row.height.hint")
-              value: root.percent(root.cfg.heightMultiplier)
-              onDecrease: if (root.service) root.service.stepHeight(-1)
-              onIncrease: if (root.service) root.service.stepHeight(1)
-            }
-
-            StepperRow {
-              label: strings.t("row.collapseSize")
-              hint: strings.t("row.collapseSize.hint")
-              value: root.cfg.collapseSize + " px"
-              onDecrease: if (root.service) root.service.stepCollapseSize(-1)
-              onIncrease: if (root.service) root.service.stepCollapseSize(1)
-            }
-
-            Label {
-              width: parent.width
-              wrapMode: Text.WordWrap
-              text: strings.t("hint.multipliers")
-            }
+            label: strings.t("row.collapseSize")
+            hint: strings.t("row.collapseSize.hint")
+            value: root.cfg.collapseSize + " px"
+            onDecrease: if (root.service) root.service.stepCollapseSize(-1)
+            onIncrease: if (root.service) root.service.stepCollapseSize(1)
           }
 
           ToggleRow {
@@ -257,6 +224,34 @@ Panel {
             value: root.cfg.fullscreenDelay + " ms"
             onDecrease: if (root.service) root.service.stepFullscreenDelay(-1)
             onIncrease: if (root.service) root.service.stepFullscreenDelay(1)
+          }
+
+          PanelSectionHeader {
+            text: strings.t("section.floatingSize")
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+          }
+
+          StepperRow {
+            label: strings.t("row.width")
+            hint: strings.t("row.width.hint")
+            value: root.percent(root.cfg.widthMultiplier)
+            onDecrease: if (root.service) root.service.stepWidth(-1)
+            onIncrease: if (root.service) root.service.stepWidth(1)
+          }
+
+          StepperRow {
+            label: strings.t("row.height")
+            hint: strings.t("row.height.hint")
+            value: root.percent(root.cfg.heightMultiplier)
+            onDecrease: if (root.service) root.service.stepHeight(-1)
+            onIncrease: if (root.service) root.service.stepHeight(1)
+          }
+
+          Label {
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: strings.t("hint.multipliers")
           }
         }
 

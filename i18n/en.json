@@ -10,6 +10,8 @@
   "ws.off": "Off",
   "ws.columns": "Columns",
   "ws.rows": "Rows",
+  "mode.off": "Off",
+  "behavior.off.hint": "Focused windows keep the layout's split; nothing expands or collapses.",
   "behavior.fullscreen": "Fullscreen",
   "behavior.fullscreen.hint": "Focused windows cover the screen until you hover elsewhere. Fullscreen you set yourself is never touched.",
   "behavior.sticky": "Sticky fullscreen",

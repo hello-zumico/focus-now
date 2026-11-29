@@ -306,8 +306,23 @@ Item {
     groupLookProc.running = true
   }
 
-  function setCollapseSize(value) { saveConfig({ collapseSize: Model.normalizeCollapseSize(value) }) }
-  function stepCollapseSize(direction) { saveConfig({ collapseSize: Model.stepCollapseSize(config.collapseSize, direction) }) }
+  function setCollapseSize(value) { saveConfig({ collapseSize: Model.normalizeCollapseSize(value) }); syncCollapseSize() }
+  function stepCollapseSize(direction) { saveConfig({ collapseSize: Model.stepCollapseSize(config.collapseSize, direction) }); syncCollapseSize() }
+
+  // opts_collapse is a module local refreshed only inside ws_opts' 1s
+  // throttle — eval the setter so the new floor lands now, then poke the
+  // active layout with a noop layoutmsg so collapsed slots re-render at the
+  // new size immediately instead of waiting for the next focus event.
+  // dwindle bases get collapse from the apply's pin spec — re-run the apply.
+  function syncCollapseSize() {
+    if (!root.ipcOwner || root.destroyed || !root.configLoaded) return
+    collapseProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "eval",
+      'if focus_now_set_collapse then focus_now_set_collapse(' + Number(config.collapseSize) + ') end; '
+      + 'hl.dispatch(hl.dsp.layout("noop"))']
+    collapseProc.running = false
+    collapseProc.running = true
+    if (root.managedAddress) requestRefresh(root.managedAddress)
+  }
   function setHoverDelay(value) { saveConfig({ hoverDelay: Model.normalizeHoverDelay(value) }) }
   function stepHoverDelay(direction) { saveConfig({ hoverDelay: Model.stepHoverDelay(config.hoverDelay, direction) }) }
   function setFullscreenDelay(value) { saveConfig({ fullscreenDelay: Model.normalizeFullscreenDelay(value) }) }
@@ -1231,6 +1246,10 @@ Item {
 
   Process {
     id: popColorProc
+  }
+
+  Process {
+    id: collapseProc
   }
 
   // Snapshots the user's groupbar options before the first suppression

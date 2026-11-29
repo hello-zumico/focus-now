@@ -52,13 +52,6 @@ Panel {
     return "󰋲"
   }
 
-  function setExpansion(mode, checked) {
-    if (!root.service) return
-    if (checked) root.service.setMode(mode)
-    else if (root.cfg.expandMode === mode)
-      root.service.setMode(mode === "fullscreen" ? "near" : "off")
-  }
-
   BarIconButton {
     id: button
     anchors.fill: parent
@@ -180,11 +173,24 @@ Panel {
           width: parent.width
           spacing: Style.space(10)
 
-          ToggleRow {
-            label: strings.t("behavior.near")
-            hint: strings.t("behavior.near.hint")
-            checked: root.cfg.expandMode === "near"
-            onSwitched: root.setExpansion("near", !checked)
+          ButtonGroup {
+            anchors.horizontalCenter: parent.horizontalCenter
+            foreground: root.bar.foreground
+            options: [
+              { value: "off", label: strings.t("mode.off") },
+              { value: "near", label: strings.t("behavior.near") },
+              { value: "fullscreen", label: strings.t("behavior.fullscreen") }
+            ]
+            value: root.cfg.expandMode
+            onChanged: function(v) { if (root.service) root.service.setMode(v) }
+          }
+
+          Label {
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: root.cfg.expandMode === "near" ? strings.t("behavior.near.hint")
+                : root.cfg.expandMode === "fullscreen" ? strings.t("behavior.fullscreen.hint")
+                : strings.t("behavior.off.hint")
           }
 
           StepperRow {
@@ -194,15 +200,6 @@ Panel {
             value: root.cfg.collapseSize + " px"
             onDecrease: if (root.service) root.service.stepCollapseSize(-1)
             onIncrease: if (root.service) root.service.stepCollapseSize(1)
-          }
-
-          PanelSeparator { foreground: root.bar.foreground }
-
-          ToggleRow {
-            label: strings.t("behavior.fullscreen")
-            hint: strings.t("behavior.fullscreen.hint")
-            checked: root.cfg.expandMode === "fullscreen"
-            onSwitched: root.setExpansion("fullscreen", !checked)
           }
 
           ToggleRow {

@@ -257,6 +257,13 @@ function focus_now_apply_anim_speed(speed, animate)
   apply_anim_speed_leaf()
 end
 
+-- Service entry point: collapseSize is passed in directly so the new floor
+-- applies to the very next recalculate — column_opts only re-reads the file
+-- inside ws_opts' 1s throttle, and only on window events.
+function focus_now_set_collapse(n)
+  opts_collapse = math.max(1, tonumber(n) or opts_collapse)
+end
+
 -- The pointer sits off every window (bar, empty desktop). Focus is sticky —
 -- the last window keeps it, and the layout holds exactly as it was — so this
 -- flag only freezes incoming geom verbs until the pointer re-enters.
@@ -868,6 +875,11 @@ local function register_flat(name, outer)
       local cols = visible_cols(st, live)
 
       local verb, rest = msg:match("^(%S+)%s*(.*)$")
+
+      -- "noop": a harmless landing spot the service uses to poke a
+      -- recalculate (e.g. re-render collapsed slots at a new collapseSize).
+      -- Must not clear st.geom — exact rects stay authoritative.
+      if verb == "noop" then return true end
 
       if verb == "geom" then
         -- "geom a:x,y,w,h b:x,y,w,h ...": exact client rects for every listed

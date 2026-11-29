@@ -258,7 +258,7 @@ Panel {
           spacing: Style.space(24)
 
           Column {
-          width: (parent.width - Style.space(24) - 1) / 2
+          width: (parent.width - Style.space(24) * 2 - 1) / 2
           spacing: Style.space(10)
 
           StepperRow {
@@ -333,7 +333,7 @@ Panel {
           }
 
           Column {
-          width: (parent.width - Style.space(24) - 1) / 2
+          width: (parent.width - Style.space(24) * 2 - 1) / 2
           spacing: Style.space(10)
 
           PanelSectionHeader {

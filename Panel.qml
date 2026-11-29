@@ -349,6 +349,30 @@ Panel {
             onDecrease: if (root.service) root.service.stepBlurPasses(-1)
             onIncrease: if (root.service) root.service.stepBlurPasses(1)
           }
+
+          PanelSeparator { foreground: root.bar.foreground }
+
+          PanelSectionHeader {
+            text: strings.t("section.transparency")
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+          }
+
+          ToggleRow {
+            label: strings.t("transparency.enable")
+            hint: strings.t("transparency.enable.hint")
+            checked: root.cfg.transparency.enabled
+            onSwitched: if (root.service) root.service.setTransparencyEnabled(!root.cfg.transparency.enabled)
+          }
+
+          StepperRow {
+            visible: root.cfg.transparency.enabled
+            label: strings.t("transparency.opacity")
+            hint: strings.t("transparency.opacity.hint")
+            value: root.cfg.transparency.opacity + " %"
+            onDecrease: if (root.service) root.service.stepTransparencyOpacity(-1)
+            onIncrease: if (root.service) root.service.stepTransparencyOpacity(1)
+          }
         }
 
         Column {

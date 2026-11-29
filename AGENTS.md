@@ -198,6 +198,19 @@ marker prevents chaining) for resizes swallowed by the script's ~1-2s
 settle sequence. `hyprctl reload` strips floating/pin/pop tags — pops
 must be recreated to test pop paths after any reload.
 
+## Transparency ownership (transparency block)
+
+Same ownership shape as blur: `focus_now_set_transparency()` writes
+decoration.inactive_opacity at load and on sync; disabled is an explicit
+opaque 1.0, not a restore. Omarchist's inactive_opacity override was
+disabled alongside (state.json + generated lua) — dim_inactive/dim_
+strength remain omarchist's and are untouched (dimming is a separate
+effect from transparency). Opacity is stored as a whole percent (80 =
+80%); the lua setter divides by 100. Note the pairing: blur-on-non-
+focused is only visible through the translucency this feature provides
+— with transparency off, unfocused windows are opaque and the blur
+shows nothing.
+
 ## Blur ownership (blur block)
 
 "Blur on non-focused" needs no per-window rule: unfocused windows are

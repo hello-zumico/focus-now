@@ -17,6 +17,10 @@
     "size": 8,
     "passes": 1
   },
+  "transparency": {
+    "enabled": false,
+    "opacity": 80
+  },
   "columns": {
     "2": {
       "enabled": true,

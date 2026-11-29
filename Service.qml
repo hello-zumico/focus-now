@@ -113,7 +113,7 @@ Item {
   // The config-load path sets rawConfig before configLoaded, so the first
   // group-look sync can run before its own guard is satisfied — re-run when
   // the flag lands.
-  onConfigLoadedChanged: if (configLoaded) { syncGroupLook(); syncPopup(); syncBlur() }
+  onConfigLoadedChanged: if (configLoaded) { syncGroupLook(); syncPopup(); syncBlur(); syncTransparency() }
 
   onConfigChanged: {
     if (!root.ipcOwner) return
@@ -122,6 +122,7 @@ Item {
     syncGroupLook()
     syncPopup()
     syncBlur()
+    syncTransparency()
     if (!config.enabled) {
       root.clearManagedWindow()
       pendingAddress = ""
@@ -232,6 +233,25 @@ Item {
   function stepBlurSize(direction) { setBlurOption({ size: Model.stepBlurSize(config.blur.size, direction) }) }
   function setBlurPasses(value) { setBlurOption({ passes: Model.normalizeBlurPasses(value) }) }
   function stepBlurPasses(direction) { setBlurOption({ passes: Model.stepBlurPasses(config.blur.passes, direction) }) }
+
+  function setTransparencyOption(patch) {
+    var merged = Object.assign({}, (rawConfig && rawConfig.transparency) || {}, patch || {})
+    saveConfig({ transparency: merged })
+    syncTransparency()
+  }
+  function setTransparencyEnabled(value) { setTransparencyOption({ enabled: !!value }) }
+  function setTransparencyOpacity(value) { setTransparencyOption({ opacity: Model.normalizeTransparencyOpacity(value) }) }
+  function stepTransparencyOpacity(direction) { setTransparencyOption({ opacity: Model.stepTransparencyOpacity(config.transparency.opacity, direction) }) }
+
+  function syncTransparency() {
+    if (!root.ipcOwner || root.destroyed || !root.configLoaded) return
+    var t = config.transparency
+    transparencySyncProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "eval",
+      'if focus_now_set_transparency then focus_now_set_transparency('
+      + ((config.enabled && t.enabled) ? "true" : "false") + ',' + t.opacity + ') end']
+    transparencySyncProc.running = false
+    transparencySyncProc.running = true
+  }
 
   // Same live-write problem as opts_popup: opts_blur is parsed once at
   // module load, so the eval updates it and applies the decoration config
@@ -1291,6 +1311,10 @@ Item {
   }
 
   Process {
+    id: transparencySyncProc
+  }
+
+  Process {
     id: collapseProc
   }
 
@@ -1822,6 +1846,10 @@ Item {
     function blurPasses(value: string): string { root.setBlurPasses(Number(value)); return String(root.config.blur.passes) }
     function blurPassesUp(): string { root.stepBlurPasses(1); return String(root.config.blur.passes) }
     function blurPassesDown(): string { root.stepBlurPasses(-1); return String(root.config.blur.passes) }
+    function transparencyEnabled(value: string): string { root.setTransparencyEnabled(value === "on" || value === "true" || value === "1"); return String(root.config.transparency.enabled) }
+    function transparencyOpacity(value: string): string { root.setTransparencyOpacity(Number(value)); return String(root.config.transparency.opacity) }
+    function transparencyOpacityUp(): string { root.stepTransparencyOpacity(1); return String(root.config.transparency.opacity) }
+    function transparencyOpacityDown(): string { root.stepTransparencyOpacity(-1); return String(root.config.transparency.opacity) }
     function hoverDelay(value: string): string { root.setHoverDelay(Number(value)); return String(root.config.hoverDelay) }
     function hoverDelayUp(): string { root.stepHoverDelay(1); return String(root.config.hoverDelay) }
     function hoverDelayDown(): string { root.stepHoverDelay(-1); return String(root.config.hoverDelay) }

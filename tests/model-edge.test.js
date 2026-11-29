@@ -387,6 +387,21 @@ test("blur normalization defaults off and clamps size/passes", () => {
   assert.equal(M.stepBlurPasses(1, -1), 1)
 })
 
+test("transparency normalization defaults off and clamps opacity percent", () => {
+  assert.deepEqual(M.normalizeTransparency(undefined), { enabled: false, opacity: 80 })
+  assert.deepEqual(M.normalizeTransparency("nope"), { enabled: false, opacity: 80 })
+  assert.deepEqual(M.normalizeTransparency({ enabled: true, opacity: 65 }),
+    { enabled: true, opacity: 65 })
+  assert.deepEqual(M.normalizeTransparency({ enabled: true, opacity: 0 }),
+    { enabled: true, opacity: 10 })
+  assert.deepEqual(M.normalizeTransparency({ enabled: true, opacity: 140 }),
+    { enabled: true, opacity: 100 })
+  assert.deepEqual(M.normalizeConfig({}).transparency, { enabled: false, opacity: 80 })
+  assert.equal(M.stepTransparencyOpacity(80, 1), 85)
+  assert.equal(M.stepTransparencyOpacity(10, -1), 10)
+  assert.equal(M.stepTransparencyOpacity(100, 1), 100)
+})
+
 test("per-workspace floating multipliers override the globals per field", () => {
   const cols = M.normalizeColumns({
     "2": { enabled: true, base: "floating", floating: { widthMultiplier: 0.6 } },

@@ -117,6 +117,16 @@ function stepBlurPasses(value, direction) {
   return clamp(normalizeBlurPasses(value) + (direction < 0 ? -1 : 1), 1, 8)
 }
 
+// Opacity is a whole percent in config (80 = 80%); the lua setter divides
+// by 100 for decoration.inactive_opacity.
+function normalizeTransparencyOpacity(value) {
+  return clamp(Math.round(numberOr(value, 80)), 10, 100)
+}
+
+function stepTransparencyOpacity(value, direction) {
+  return clamp(normalizeTransparencyOpacity(value) + (direction < 0 ? -1 : 1) * 5, 10, 100)
+}
+
 // Per-workspace layout presets keyed by workspace name ("2",
 // "special:scratchpad"). Each entry: { enabled, open:"horizontal"|"vertical",
 // base:"dwindle"|"scrolling"|"floating", mode:"mix"|"columns"|"rows",
@@ -220,6 +230,14 @@ function normalizeBlur(source) {
     enabled: src.enabled === true,
     size: normalizeBlurSize(src.size),
     passes: normalizeBlurPasses(src.passes)
+  }
+}
+
+function normalizeTransparency(source) {
+  var src = source && typeof source === "object" && !Array.isArray(source) ? source : {}
+  return {
+    enabled: src.enabled === true,
+    opacity: normalizeTransparencyOpacity(src.opacity)
   }
 }
 
@@ -327,6 +345,7 @@ function normalizeConfig(raw) {
     groups: normalizeGroups(source.groups),
     popup: normalizePopup(source.popup),
     blur: normalizeBlur(source.blur),
+    transparency: normalizeTransparency(source.transparency),
     colorHistory: normalizeColorHistory(source.colorHistory),
     hoverDelay: normalizeHoverDelay(source.hoverDelay),
     fullscreenDelay: normalizeFullscreenDelay(source.fullscreenDelay),
@@ -1105,6 +1124,9 @@ if (typeof module !== "undefined") {
     stepBlurSize: stepBlurSize,
     normalizeBlurPasses: normalizeBlurPasses,
     stepBlurPasses: stepBlurPasses,
+    normalizeTransparency: normalizeTransparency,
+    normalizeTransparencyOpacity: normalizeTransparencyOpacity,
+    stepTransparencyOpacity: stepTransparencyOpacity,
     normalizeColorHistory: normalizeColorHistory,
     normalizeColor: normalizeColor,
     toHlColor: toHlColor,

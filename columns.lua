@@ -320,6 +320,11 @@ local function column_opts()
     size = tonumber(bblock:match('"size"%s*:%s*(%d+)')) or 8,
     passes = tonumber(bblock:match('"passes"%s*:%s*(%d+)')) or 1,
   }
+  local tblock = text:match('"transparency"%s*:%s*(%b{})') or ""
+  opts_transparency = {
+    enabled = tblock:match('"enabled"%s*:%s*true') ~= nil,
+    opacity = tonumber(tblock:match('"opacity"%s*:%s*(%d+)')) or 80,
+  }
   local block = text:match('"columns"%s*:%s*(%b{})')
   local out = {}
   if block then
@@ -398,6 +403,20 @@ function focus_now_set_blur(enabled, size, passes)
   end
 end
 focus_now_set_blur(opts_blur.enabled, opts_blur.size, opts_blur.passes)
+
+-- Same ownership shape as blur: the plugin writes inactive_opacity at load
+-- (a reload re-runs omarchist.lua and can reset it) and the service syncs
+-- changes live. Disabled means fully opaque (1.0) — off is an explicit
+-- 100%, not a restore of whatever another config module set.
+function focus_now_set_transparency(enabled, opacity)
+  opts_transparency = { enabled = enabled == true, opacity = tonumber(opacity) or 80 }
+  if opts_enabled and opts_transparency.enabled then
+    hl.config({ decoration = { inactive_opacity = opts_transparency.opacity / 100 } })
+  else
+    hl.config({ decoration = { inactive_opacity = 1 } })
+  end
+end
+focus_now_set_transparency(opts_transparency.enabled, opts_transparency.opacity)
 
 -- Columns are the default tiled layout; per-workspace rules can still pin
 -- specific workspaces (and the panel's off-toggle writes a dwindle rule, its

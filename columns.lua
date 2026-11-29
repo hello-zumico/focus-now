@@ -613,6 +613,14 @@ local function register_flat(name, outer)
       -- sizes to flex, so this contract render is what a stack/toggle/move
       -- shows immediately — no apply needed for the layout to look right.
       local fci = focused_col(st, live)
+      -- The one focused leaf: lowest focus-history id across all live
+      -- members. The contract below always gives it the leftover slot and
+      -- a geom override can never shrink or displace it.
+      local focused_a, best_fid = nil, math.huge
+      for a, t in pairs(live) do
+        local fid = t.window and t.window.focus_history_id or math.huge
+        if fid < best_fid then best_fid, focused_a = fid, a end
+      end
       if st.renderedFocusCol ~= fci then
         -- Explicit colW/member sizes are resize feedback while focused; once
         -- focus moves the contract render owns geometry again — siblings must
@@ -679,6 +687,7 @@ local function register_flat(name, outer)
       apply_anim_speed_leaf()
 
       local x, y = area.x, area.y
+      local cellBox = {}
       for i, vcol in ipairs(cols) do
         local cw = widths[i]
         st.rw[col_anchor(st.cols[vcol.idx])] = cw
@@ -739,7 +748,15 @@ local function register_flat(name, outer)
           local top = j == 1 and EDGE or SEAM
           local bottom = j == m and EDGE or SEAM
           local t = live[a]
-          if t and not st.geom[a] then
+          -- Raw contract cell (before strip insets) — geom overrides are
+          -- clamped into it so a stale rect cannot escape or pop a
+          -- collapsed member out of its band.
+          if horizontal then
+            cellBox[a] = { x = mx, y = my, w = bw, h = math.max(1, ch + top + bottom) }
+          else
+            cellBox[a] = { x = mx, y = my, w = math.max(1, ch + top + bottom), h = bw }
+          end
+          if t and (a == focused_a or not st.geom[a]) then
             -- A grouped member's strip lives inside its cell. Top keeps the
             -- native deco extents reserving inside the placed box; every
             -- other edge vacates by shrinking the box on that side (the
@@ -777,10 +794,24 @@ local function register_flat(name, outer)
         if horizontal then x = x + bw else y = y + bw end
       end
 
-      -- Exact rects from a "geom" layoutmsg override slot placement.
+      -- Exact rects from a "geom" layoutmsg override slot placement —
+      -- clamped into each leaf's contract cell. The focused leaf was
+      -- already placed by the contract above and never defers to geom:
+      -- a stale rect must not under-fill it (empty margins read as a
+      -- popup) nor shove a collapsed leaf out of its band.
       for a, r in pairs(st.geom or {}) do
         local t = live[a]
-        if t then place_cell(t, r, area) end
+        if t and a ~= focused_a then
+          r = sane_geom(r, area)
+          local b = r and cellBox[a]
+          if b then
+            r.w = math.min(r.w, b.w)
+            r.h = math.min(r.h, b.h)
+            r.x = math.max(b.x, math.min(r.x, b.x + b.w - r.w))
+            r.y = math.max(b.y, math.min(r.y, b.y + b.h - r.h))
+          end
+          if r then place_cell(t, r, area) end
+        end
       end
 
       if muted_anim then pcall(hl.config, { animations = { enabled = true } }) end

@@ -128,6 +128,16 @@ Panel {
               width: parent.width
             }
             PlainText {
+              visible: !root.enabled
+              width: parent.width
+              text: strings.t("status.off").toUpperCase()
+              color: Qt.darker(root.bar.foreground, 1.4)
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              font.letterSpacing: 1.2
+              wrapMode: Text.WordWrap
+            }
+            PlainText {
               visible: root.enabled && root.cfg.expandMode === "off"
               width: parent.width
               text: strings.t("hint.expansionOff")

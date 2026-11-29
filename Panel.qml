@@ -258,7 +258,7 @@ Panel {
           spacing: Style.space(24)
 
           Column {
-          width: (parent.width - Style.space(24)) / 2
+          width: (parent.width - Style.space(24) - 1) / 2
           spacing: Style.space(10)
 
           StepperRow {
@@ -324,8 +324,16 @@ Panel {
           }
           }
 
+          // Vertical counterpart of PanelSeparator (which only draws
+          // horizontally) — same 1px alpha-on-foreground rule.
+          Rectangle {
+            width: 1
+            height: parent.height
+            color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.12)
+          }
+
           Column {
-          width: (parent.width - Style.space(24)) / 2
+          width: (parent.width - Style.space(24) - 1) / 2
           spacing: Style.space(10)
 
           PanelSectionHeader {

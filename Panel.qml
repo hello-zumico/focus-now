@@ -44,13 +44,6 @@ Panel {
     return Commons.I18n.formatNumber(Math.round(Number(value) * 100)) + "%"
   }
 
-  readonly property string statusText: {
-    if (!service || !cfg.enabled) return strings.t("status.off")
-    if (cfg.expandMode === "fullscreen") return strings.t("status.fullscreen")
-    if (cfg.expandMode === "near") return strings.t("status.near").arg(percent(cfg.widthMultiplier)).arg(percent(cfg.heightMultiplier))
-    return strings.t("status.expansionOff")
-  }
-
   // Nerd Font glyph per expansion mode; the disabled state is carried by
   // dimming, not a different glyph.
   readonly property string modeGlyph: {
@@ -132,15 +125,6 @@ Panel {
               font.pixelSize: Style.font.title
               font.bold: true
               elide: Text.ElideRight
-              width: parent.width
-            }
-            PlainText {
-              text: root.statusText.toUpperCase()
-              color: Qt.darker(root.bar.foreground, 1.4)
-              font.pixelSize: Style.font.caption
-              font.bold: true
-              font.letterSpacing: 1.2
-              wrapMode: Text.WordWrap
               width: parent.width
             }
             PlainText {

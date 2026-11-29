@@ -252,12 +252,22 @@ Panel {
 
         // The behavior tab has outgrown the screen-height cap, so it lays
         // out in two side-by-side columns and the panel widens for it.
-        Row {
+        // An invisible Row latches its implicitHeight from the last layout
+        // pass (computed while its columns were narrow and wrapped tall),
+        // which then inflates the card height on the next visible tab. Wrap
+        // it in an Item — implicitHeight is read-only on Row — bound to the
+        // live max column height instead of the positioner's stale value.
+        Item {
           visible: root.activeTab === "behavior"
           width: parent.width
+          implicitHeight: Math.max(behLeft.implicitHeight, behRight.implicitHeight)
+
+        Row {
+          anchors.fill: parent
           spacing: Style.space(24)
 
           Column {
+          id: behLeft
           width: (parent.width - Style.space(24) * 2 - 1) / 2
           spacing: Style.space(10)
 
@@ -333,6 +343,7 @@ Panel {
           }
 
           Column {
+          id: behRight
           width: (parent.width - Style.space(24) * 2 - 1) / 2
           spacing: Style.space(10)
 
@@ -391,6 +402,7 @@ Panel {
             onIncrease: if (root.service) root.service.stepTransparencyOpacity(1)
           }
           }
+        }
         }
 
         Column {

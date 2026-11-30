@@ -285,7 +285,10 @@ test("hover bridge handles floating-mode input changes without polling", () => {
   assert.match(install, /hl\.on\("workspace\.active"/)
   assert.match(install, /hl\.on\("monitor\.focused"/)
   assert.match(install, /omarchy-floating-workspace/)
-  assert.match(install, /restore_follow_mouse = active_workspace_floats\(\) and 0/)
+  // The restore value is the user's own setting — only captured when the
+  // live value differs from what the bridge applied, so an applied override
+  // is never recorded as the user's choice and restored at uninstall.
+  assert.match(install, /current ~= bridge\.applied_follow then bridge\.restore_follow_mouse = floats and 0 or current/)
   assert.match(install, /follow_mouse = 1/)
   assert.match(install, /mouse_refocus = false/)
   const uninstall = M.uninstallHoverBridgeEval(0, false)

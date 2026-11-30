@@ -904,12 +904,40 @@ function installHoverBridgeEval(includeFloating, refocus) {
     'bridge.workspace_subscription = nil; bridge.monitor_subscription = nil; bridge.wrapped_workspace_mode = nil',
     'bridge.workspace_mode = type(o) == "table" and o.workspace_mode or nil',
     activeWorkspaceFloatsEval(),
-    'local function apply_hover_focus() hl.timer(function() bridge.restore_follow_mouse = active_workspace_floats() and 0 or hl.get_config("input.follow_mouse"); bridge.restore_mouse_refocus = hl.get_config("input.mouse_refocus"); bridge.restore_no_warps = hl.get_config("cursor.no_warps"); ' + mouseConfigEval(appliedFollow, refocus) + ' end, { type = "oneshot", timeout = 1 }) end',
+    // Mode switches change follow_mouse from the mode FILE, which can be
+    // written or deleted after o.workspace_mode returns — a +1ms check reads
+    // the stale file and sticks (e.g. 0 left over from a floating workspace).
+    // Re-check shortly after each trigger, then periodically: any missed
+    // transition self-heals within a few seconds instead of leaving hover
+    // dead until the next event.
+    'local function hover_focus_once(generation) ' +
+      'if rawget(_G, "focus_now_hover_bridge") ~= bridge or bridge.timer_generation ~= generation then return end; ' +
+      'local floats = active_workspace_floats(); ' +
+      'local current = hl.get_config("input.follow_mouse"); ' +
+      // The restore value is the user's own setting, so capture it only when
+      // the live value differs from what we applied — otherwise we would
+      // record our own override and uninstall it back later.
+      'if current ~= bridge.applied_follow then bridge.restore_follow_mouse = floats and 0 or current end; ' +
+      'bridge.restore_mouse_refocus = hl.get_config("input.mouse_refocus"); ' +
+      'bridge.restore_no_warps = hl.get_config("cursor.no_warps"); ' +
+      'bridge.applied_follow = ' + (includeFloating ? '1' : '(floats and 0 or 1)') + '; ' +
+      mouseConfigEval(appliedFollow, refocus) + '; ' +
+      'hl.timer(function() hover_focus_once(generation) end, { type = "oneshot", timeout = 5000 }) ' +
+    'end',
+    'bridge.timer_generation = (bridge.timer_generation or 0) + 1',
+    'local hover_generation = bridge.timer_generation',
+    'local function apply_hover_focus() ' +
+      'hl.timer(function() hover_focus_once(hover_generation) end, { type = "oneshot", timeout = 1 }); ' +
+      'hl.timer(function() hover_focus_once(hover_generation) end, { type = "oneshot", timeout = 800 }) ' +
+    'end',
     'if bridge.workspace_mode then bridge.wrapped_workspace_mode = function(spec) local result = bridge.workspace_mode(spec); apply_hover_focus(); return result end; o.workspace_mode = bridge.wrapped_workspace_mode end',
     'bridge.workspace_subscription = hl.on("workspace.active", apply_hover_focus)',
     'bridge.monitor_subscription = hl.on("monitor.focused", apply_hover_focus)',
     'rawset(_G, "focus_now_hover_bridge", bridge)',
-    mouseConfigEval(appliedFollow, refocus)
+    mouseConfigEval(appliedFollow, refocus),
+    // Seed the periodic re-check — it is chained off hover_focus_once, so
+    // without a first run no timer is pending until the next event.
+    'apply_hover_focus()'
   ].join('; ')
 }
 

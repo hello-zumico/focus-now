@@ -67,9 +67,6 @@ Item {
   property bool stateBridgeInstalled: false
   property string managedAddress: ""
   property string managedMode: ""
-  property var managedFullscreenAddrs: ({})
-  property var fullscreenStates: ({})
-  property var coverStates: ({})
   property var ruleReassertedAt: ({})
   property double expandHoldUntil: 0
   property string heldAddress: ""
@@ -973,7 +970,6 @@ Item {
     cleanupProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "eval", evalSource]
     root.managedAddress = ""
     root.managedMode = ""
-    root.managedFullscreenAddrs = ({})
     root.heldAddress = ""
     if (detached) cleanupProc.startDetached()
     else {
@@ -1095,8 +1091,6 @@ Item {
       ipcOwner: ipcOwner,
       holdUntil: Math.max(0, root.expandHoldUntil - Date.now()),
       held: heldAddress,
-      fsStates: fullscreenStates,
-      managedFs: managedFullscreenAddrs,
       node: binNode
     })
   }
@@ -1196,51 +1190,29 @@ Item {
       onStreamFinished: {
         if (!root || root.destroyed || !root.ipcOwner) return
         var clients = Model.parseClients(text)
-        var next = {}
-        var nextCover = {}
-        var exited = false
+        var released = false
         for (var address in clients) {
           var win = clients[address]
-          var previous = root.fullscreenStates[address] || 0
-          var current = win.fullscreenMode || 0
-          if (previous !== 0 && current === 0) exited = true
-          // A managed window leaving fullscreen keeps fullscreenClient == 1;
-          // Focus Now's own clears set client = 0, so only a user toggle lands
-          // here. Require tracked managed state: compositor churn on sticky
-          // orphans and lingering client flags must not arm the hold.
-          var wasManaged = root.managedFullscreenAddrs[address] === true
-          if (wasManaged && previous !== 0 && current === 0 && (win.fullscreenClientMode || 0) === 1) {
-            root.managedFullscreenAddrs[address] = false
-            stripFsTag(address)
-            root.expandHoldUntil = Date.now() + root.config.fullscreenDelay
-            root.log("managed fullscreen released by user; expansion held")
-          } else if (wasManaged && current === 0 && (win.fullscreenClientMode || 0) === 0) {
-            root.managedFullscreenAddrs[address] = false
-            stripFsTag(address)
-          }
-          next[address] = current
-          // The geometric cover's release path: a managed window that user-
-          // unfloated while still tagged. Plugin clears strip the tag in the
-          // same eval, so a tag-less unfloat is our own and only drops
-          // tracking.
+          // The tag is the only ownership record — there is no shadow state to
+          // disagree with it. A tagged window still floating is still covered:
+          // XWayland clients churn their own float state during init and that
+          // must never be read as a release (stripping then orphans a screen-
+          // sized float nobody owns). A tagged window now tiled is a release —
+          // user-initiated, or our own clear racing its tag strip; the hold is
+          // harmless either way.
           var stillTagged = Model.hasTag(win, "focus-now-fs") || Model.hasTag(win, "focus-now-max")
-          if (wasManaged && root.coverStates[address] === true && !win.floating && stillTagged) {
-            root.managedFullscreenAddrs[address] = false
+          if (stillTagged && !win.floating) {
             stripFsTag(address)
             root.expandHoldUntil = Date.now() + root.config.fullscreenDelay
-            root.log("managed cover released by user; expansion held")
-          } else if (wasManaged && root.coverStates[address] === true && !win.floating && !stillTagged) {
-            root.managedFullscreenAddrs[address] = false
+            root.log("managed cover released; expansion held")
+            released = true
           }
-          nextCover[address] = !!win.floating && stillTagged
         }
-        root.fullscreenStates = next
-        root.coverStates = nextCover
         // Leaving fullscreen keeps the same window focused, so no activewindow
         // event fires and the shrunken window is never re-expanded. Probe the
-        // active window; for a managed release the hold just armed above makes
-        // requestRefresh park it until the delay is over.
-        if (exited) snapshotProbe.running = true
+        // active window; the hold just armed above makes requestRefresh park
+        // it until the delay is over.
+        if (released) snapshotProbe.running = true
       }
     }
   }
@@ -1593,32 +1565,6 @@ Item {
         if (result && result.address) {
           root.managedAddress = result.managed ? String(result.address) : ""
           root.managedMode = String(result.managed || "")
-          if (result.managed === "fullscreen" || result.managed === "maximized") {
-            var tracked = root.managedFullscreenAddrs
-            tracked[String(result.address)] = true
-            root.managedFullscreenAddrs = tracked
-            // Seed the cover map from the emit too — a probe may not run
-            // while the window is covered, and the release check needs this
-            // true to tell a user unfloat from our own clear.
-            var covered = root.coverStates
-            covered[String(result.address)] = true
-            root.coverStates = covered
-          } else {
-            var cleared = root.coverStates
-            if (cleared[String(result.address)]) {
-              cleared[String(result.address)] = false
-              root.coverStates = cleared
-            }
-            // A cover released by the apply (pop/pin takeover, mode exit)
-            // must drop managed tracking too — a stale true makes every
-            // later float toggle on that window misfire the user-release
-            // hold.
-            if (root.managedFullscreenAddrs[String(result.address)]) {
-              var dropped = root.managedFullscreenAddrs
-              dropped[String(result.address)] = false
-              root.managedFullscreenAddrs = dropped
-            }
-          }
           root.startFloatingHoverMonitor()
           // An apply can exit with a workspace still mid-repair (cooldowns
           // bounded its tools). Re-apply on a short delay so wedged trees
@@ -1808,13 +1754,12 @@ Item {
         return
       }
       if (eventName === "changefloatingmode") {
-        // An unfloat on a covered (managed) window is the geometric cover's
-        // release path — route it through the same probe that detects a user
-        // leaving managed fullscreen, or the apply would re-cover instantly.
-        // The event address is bare hex; tracked keys carry the 0x prefix.
+        // Any unfloat may be a covered window's release — the probe decides by
+        // tag alone (a tagged window now tiled was released). The refresh keeps
+        // the apply's previous-window bookkeeping current for unmanaged floats.
         var floatAddress = root.hyprAddress(address)
-        if (root.ipcOwner && floatAddress && root.managedFullscreenAddrs[floatAddress] === true) fullscreenReleaseDebounce.restart()
-        else if (floatAddress) root.requestRefresh(floatAddress)
+        if (root.ipcOwner) fullscreenReleaseDebounce.restart()
+        if (floatAddress) root.requestRefresh(floatAddress)
         else snapshotProbe.running = true
         return
       }

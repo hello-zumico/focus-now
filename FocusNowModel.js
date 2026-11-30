@@ -946,10 +946,11 @@ function installStateBridgeEval(quickshellPath, shellPath, expandEnabled, widthM
     'local bridge = rawget(_G, "focus_now_state_bridge") or {}',
     'if bridge.subscription then pcall(function() bridge.subscription:remove() end) end',
     'bridge.floating_states = {}',
+    'bridge.pop_states = {}',
     'bridge.expand_enabled = ' + (expandEnabled ? 'true' : 'false'),
     'bridge.width_multiplier = ' + (Number.isFinite(widthMultiplier) ? widthMultiplier : 0.85),
     'bridge.height_multiplier = ' + (Number.isFinite(heightMultiplier) ? heightMultiplier : 0.85),
-    'for _, window in ipairs(hl.get_windows()) do if window.address then bridge.floating_states[window.address] = window.floating and true or false end end',
+    'for _, window in ipairs(hl.get_windows()) do if window.address then bridge.floating_states[window.address] = window.floating and true or false; local popped = false; for _, t in ipairs(window.tags or {}) do if t == "pop" then popped = true end end; bridge.pop_states[window.address] = popped end end',
     // pop tags only mean "popped out" for a floating window; a tag left on a
     // tiled window is stale (a restore that died mid-flight) and would hide
     // the window from expansion forever. Sweep them, sparing in-flight
@@ -961,10 +962,10 @@ function installStateBridgeEval(quickshellPath, shellPath, expandEnabled, widthM
     'local function refresh_if_active(address)',
     'local suppress = rawget(_G, "focus_now_pop_restore"); local active = hl.get_active_window(); if (suppress and suppress[address]) or not active or active.address ~= address or active.floating then return end; hl.exec_cmd(refresh_command) end',
     'local function deferred_refresh(address, timeout)',
-    'hl.timer(function() refresh_if_active(address) end, { timeout = timeout or 350, type = "oneshot" }) end',
+    'hl.timer(function() local active = hl.get_active_window(); if not active or active.address ~= address then return end; hl.exec_cmd(refresh_command) end, { timeout = timeout or 350, type = "oneshot" }) end',
     'bridge.deferred_refresh = deferred_refresh',
     'bridge.refresh_if_active = refresh_if_active',
-    'bridge.subscription = hl.on("window.update_rules", function(window) if not window or not window.address then return end; local previous = bridge.floating_states[window.address]; local current = window.floating and true or false; bridge.floating_states[window.address] = current; local active = hl.get_active_window(); local suppress = rawget(_G, "focus_now_pop_restore"); if previous == current then return end; if not current then pcall(hl.dispatch, hl.dsp.window.tag({ window = window, tag = "-pop" })) end; if not active or active.address ~= window.address then return end; if suppress and suppress[window.address] then deferred_refresh(window.address); return end; refresh_if_active(window.address) end)',
+    'bridge.subscription = hl.on("window.update_rules", function(window) if not window or not window.address then return end; local previous = bridge.floating_states[window.address]; local current = window.floating and true or false; bridge.floating_states[window.address] = current; local popped = false; for _, t in ipairs(window.tags or {}) do if t == "pop" then popped = true end end; local was_popped = bridge.pop_states[window.address] and true or false; bridge.pop_states[window.address] = popped; local active = hl.get_active_window(); local suppress = rawget(_G, "focus_now_pop_restore"); if previous == current then if popped and not was_popped and active and active.address == window.address then deferred_refresh(window.address) end; return end; if not current then pcall(hl.dispatch, hl.dsp.window.tag({ window = window, tag = "-pop" })) end; if not active or active.address ~= window.address then return end; if suppress and suppress[window.address] then deferred_refresh(window.address); return end; refresh_if_active(window.address) end)',
     'rawset(_G, "focus_now_state_bridge", bridge)'
   ].join('; ')
 }
@@ -1081,10 +1082,23 @@ function stripCoverTagsEval(address) {
     'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:" .. w.address, tag = "-focus-now-fs" })); ' +
     'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:" .. w.address, tag = "-focus-now-max" })); ' +
     'local popped = false; for _, t in ipairs(w.tags or {}) do if t == "pop" then popped = true end end; ' +
+    // The heal is chained through focus_now_pop_restore: a tiled pop is a
+    // failed pop-out (the script unfloated the cover, then +pop landed), so
+    // we refloat and mark the address — the marker makes the bridge defer
+    // its refresh until the sequence settles. An unpinned floating pop is
+    // re-pinned ONLY under the marker: the pop-back sequence is
+    // unpin → unfloat → -pop, and an unpinned floating pop with no marker is
+    // mid-pop-back — re-pinning it resurrects the pop the user just removed.
+    'local restoring = rawget(_G, "focus_now_pop_restore") or {}; rawset(_G, "focus_now_pop_restore", restoring); ' +
+    'local key = "' + String(address) + '"; ' +
     'if popped then ' +
-    'if not w.floating then hl.dispatch(hl.dsp.window.float({ window = "address:" .. w.address, action = "on" })) end; ' +
-    'if not w.pinned then hl.dispatch(hl.dsp.window.pin({ window = "address:" .. w.address })) end ' +
+    'if not w.floating then restoring[key] = true; ' +
+    'hl.dispatch(hl.dsp.window.float({ window = "address:" .. w.address, action = "on" })) ' +
+    'else ' +
+    'if not w.pinned and restoring[key] then hl.dispatch(hl.dsp.window.pin({ window = "address:" .. w.address })) end; ' +
+    'restoring[key] = nil ' +
     'end ' +
+    'else restoring[key] = nil end ' +
     'end'
 }
 

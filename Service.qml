@@ -1203,9 +1203,16 @@ Item {
           var stillTagged = Model.hasTag(win, "focus-now-fs") || Model.hasTag(win, "focus-now-max")
           if (stillTagged && !win.floating) {
             stripFsTag(address)
-            root.expandHoldUntil = Date.now() + root.config.fullscreenDelay
-            root.log("managed cover released; expansion held")
-            released = true
+            // A pop/popup-tagged release is the pop script's own sequence
+            // (its float toggle unfloated the cover) — the apply heals it
+            // through the pop path, so skip the hold, which would only delay
+            // the heal.
+            var popped = Model.hasTag(win, "pop") || Model.hasTag(win, "popup")
+            if (!popped) {
+              root.expandHoldUntil = Date.now() + root.config.fullscreenDelay
+              root.log("managed cover released; expansion held")
+              released = true
+            }
           }
         }
         // Leaving fullscreen keeps the same window focused, so no activewindow

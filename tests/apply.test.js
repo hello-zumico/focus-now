@@ -533,6 +533,24 @@ test("fullscreen mode re-floats a failed pop whose cover tag was already strippe
   assert.match(result.log, /if popped then/)
 })
 
+test("an unpinned floating pop is only re-pinned under the restore marker", t => {
+  // The pop script's pop-back is unpin → unfloat → -pop. An apply landing
+  // between unpin and unfloat sees a floating, unpinned, pop-tagged window —
+  // re-pinning it resurrects the pop the user just removed (SUPER+O
+  // ping-pongs between two red-bordered states). The repin must stay gated
+  // behind focus_now_pop_restore, which only our own refloat sets.
+  const a = win("a", 0, 0, 1000, 800, { floating: true, pinned: false, tags: ["pop"] })
+  const fx = fixture(t, workspaceState([a]))
+  const result = runApply(fx, applyArgs(fx, "a", "", "", "fullscreen"))
+  assert.equal(result.stdout, '{"address":"a","managed":""}')
+  assert.match(result.log, /not w\.pinned and restoring\[key\]/)
+  // The marker must be set when we refloat a failed pop, and cleared once
+  // the pop is complete — a stale marker would make every later unpin look
+  // like our restore.
+  assert.match(result.log, /not w\.floating then restoring\[key\] = true/)
+  assert.match(result.log, /restoring\[key\] = nil/)
+})
+
 test("fullscreen mode upgrades a managed maximized window without toggling", t => {
   const a = win("a", 0, 40, 1000, 760, { floating: true, tags: ["focus-now-max"] })
   const fx = fixture(t, workspaceState([a]))

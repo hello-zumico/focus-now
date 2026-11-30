@@ -29,13 +29,14 @@ test("a saved omarchy mode file syncs the base instead of disabling the preset",
   assert.equal(saved[1].columns["1"].enabled, true, "preset must stay enabled")
   assert.equal(saved[1].columns["1"].base, "floating", "base follows the saved file")
   assert.ok(!calls.some(c => c[0] === "rule"), "floating cannot be re-asserted")
-  // The file cycles back to dwindle: base syncs back and lua:tree re-asserts.
+  // The file cycles back to dwindle: base syncs back and lua:columns re-asserts
+  // (single registered provider — the mode lives in config, not the rule).
   calls.length = 0
   root.rawConfig = saved[1]
   fn("error: [string]:1: 1=dwindle=dwindle", root, root.rawConfig, cfg => root.saveConfig(cfg), (n, d) => calls.push(["rule", n, d]))
   const resynced = calls.find(c => c[0] === "save")
   assert.equal(resynced[1].columns["1"].base, "dwindle")
-  assert.deepEqual(calls.find(c => c[0] === "rule"), ["rule", "1", "lua:tree"])
+  assert.deepEqual(calls.find(c => c[0] === "rule"), ["rule", "1", "lua:columns"])
 })
 
 test("a file toggle under a flat overlay is a base override, not a stranded mode", () => {
@@ -87,7 +88,7 @@ test("a disabled preset stuck on a lua provider gets released", () => {
 
 test("enabled tree expansion does not depend on a transient sizes overlay", () => {
   const source = read("columns.lua")
-  const start = source.indexOf('hl.layout.register("tree"')
+  const start = source.indexOf('local tree_spec = {')
   const end = source.indexOf("  layout_msg:", start)
   const render = source.slice(start, end)
   assert.ok(render.includes("if opts_enabled and opts_expand then"))

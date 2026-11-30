@@ -138,9 +138,9 @@ function layoutName(clients) {
       { encoding: "utf8" })
     const text = String((result.stderr || "") + (result.stdout || ""))
     const m = text.match(/\]:\d+: (\S+)/)
-    if (m && m[1] !== "nil") return m[1]
+    if (m && m[1] !== "nil") return configLuaEngine(m[1], match)
   } catch (_) {}
-  return String(match.tiledLayout || "")
+  return configLuaEngine(String(match.tiledLayout || ""), match)
 }
 
 // The layout persists its slot structure (ordered member lists per slot) so
@@ -290,6 +290,22 @@ function hoveredWindow() {
 
 const CONFIG_PATH = process.env.FOCUS_NOW_CONFIG ||
   (process.env.HOME || "") + "/.config/omarchy/focus-now.json"
+
+// The bound lua provider is sticky once a workspace resolves it — the
+// reported tiledLayout can name a stale engine (columns while the rule and
+// config say rows). Every provider dispatches on the workspace's desired
+// mode, so for lua workspaces the config's mode is the engine to emit for.
+function configLuaEngine(reported, match) {
+  if (reported.indexOf("lua:") !== 0 || !match) return reported
+  const cfg = columnsCfg()
+  const entry = cfg[match.name] || cfg[String(match.id)]
+  if (!entry || entry.enabled === false || String(entry.base || "dwindle") !== "dwindle") {
+    return reported
+  }
+  const mode = String(entry.mode || "mix")
+  if (mode === "columns" || mode === "rows") return "lua:" + mode
+  return "lua:tree"
+}
 
 let cachedColumnsCfg = null
 function columnsCfg() {

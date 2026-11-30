@@ -395,7 +395,9 @@ Item {
     var entry = workspaceColumnsEntry(name)
     if (!entry.enabled) return ""
     if (entry.base !== "dwindle") return entry.base
-    return entry.mode === "mix" ? "lua:tree" : "lua:" + entry.mode
+    // A single registered provider ("columns") claims every managed
+    // workspace; its dispatch reads the mode, so the rule never varies.
+    return "lua:columns"
   }
 
   function setWorkspaceColumns(name, enabled) {
@@ -554,9 +556,16 @@ Item {
         '  o.workspace_mode({ workspace = name, mode = def }) ' +
         'end'
     } else if (desired === "lua:columns" || desired === "lua:rows" || desired === "lua:tree") {
+      // The workspace's provider instance is sticky once bound — the rule
+      // updates the record but does not re-resolve it. Every lua provider
+      // dispatches on the workspace's desired mode instead, so refresh the
+      // module's mode cache and poke a recalculate: the next render runs
+      // the new engine even while the bound provider lags the rule.
       lua = 'o.workspace_mode({ workspace = ' + JSON.stringify(String(name)) + ', mode = "dwindle" }); ' +
             'hl.workspace_rule({ workspace = ' + JSON.stringify(String(name)) +
-            ', layout = "' + desired + '" })'
+            ', layout = "' + desired + '" }); ' +
+            'if focus_now_refresh_modes then focus_now_refresh_modes() end; ' +
+            'hl.dispatch(hl.dsp.layout("noop"))'
     } else {
       lua = 'o.workspace_mode({ workspace = ' + JSON.stringify(String(name)) +
             ', mode = "' + desired + '" })'
@@ -621,7 +630,7 @@ Item {
         saveConfig({ columns: cols })
         base = fileBase
       }
-      var wanted = base !== "dwindle" ? base : (mode === "mix" ? "lua:tree" : "lua:" + mode)
+      var wanted = base !== "dwindle" ? base : "lua:columns"
       // Floating does not appear in tiled_layout, so it cannot be verified or
       // re-asserted from the probe.
       if (wanted === "floating" || real === wanted) continue
@@ -1100,14 +1109,18 @@ Item {
     id: configFile
     path: root.configPath
     watchChanges: true
+    atomicWrites: true
     printErrors: false
     onFileChanged: reload()
     onLoaded: {
       if (!root || root.destroyed) return
       var source = ""
       try { source = text() || "" } catch (e) { source = "" }
+      // A failed parse keeps the last good rawConfig — resetting it to {}
+      // makes the next saveConfig merge onto nothing and clobber every
+      // section the writer didn't touch (workspace presets, blur, ...).
       try { root.rawConfig = JSON.parse(source || "{}") || {} }
-      catch (e) { root.rawConfig = {} }
+      catch (e) { }
       root.configLoaded = true
       root.syncBins()
       root.resolveNode()

@@ -78,6 +78,12 @@ local function reset_on_layout_change(st, name)
   st.tree = nil
   st.rects = {}
   st.pseudo = {}
+  -- The next reconciles must give every window its own slot: windows that
+  -- were one-column-each under the old engine would otherwise stack into a
+  -- single band under stackOpen, looking identical to the old layout.
+  -- Time-based, not one-shot — a provider switch floats/unfloats windows
+  -- piecemeal, so windows keep re-joining for ~a second after the reset.
+  st.just_reset = os.clock()
 end
 
 local function col_anchor(col) return col[1] end
@@ -354,6 +360,31 @@ end
 
 config_cache = column_opts()
 
+-- Registered provider specs, keyed by layout name. A workspace's live
+-- provider is sticky once bound — hl.workspace_rule updates the rule
+-- record but never re-resolves the running provider — so every provider
+-- dispatches to the engine for the workspace's desired mode instead of
+-- its own name; a stale provider still renders the right layout.
+local ENGINES = {}
+
+-- The engine a workspace should render right now, from its columns entry:
+-- enabled + dwindle base → the mode's provider. Anything else (disabled,
+-- non-dwindle base, no entry) → nil, so the bound provider renders
+-- plainly instead of hijacking an unmanaged workspace.
+local function desired_engine(name)
+  local o = name and ws_opts(name)
+  if not (o and o.enabled and o.base == "dwindle") then return nil end
+  if o.mode == "rows" or o.mode == "columns" then return o.mode end
+  return "tree"
+end
+
+-- Bypass ws_opts' 1s throttle: the service evals this right after writing
+-- a mode so the next recalculate dispatches on the new mode immediately.
+function focus_now_refresh_modes()
+  config_cache = column_opts()
+  config_next_read = os.time() + 1
+end
+
 -- Popped-out (+pop) windows get a distinct border via a tag-matched rule.
 -- Tag matches re-evaluate on tag changes, so the color appears the moment
 -- pop_window_out tags and disappears on -pop — no per-window prop to undo.
@@ -428,25 +459,27 @@ end
 focus_now_set_transparency(opts_transparency.enabled, opts_transparency.opacity)
 
 -- Columns are the default tiled layout; per-workspace rules can still pin
--- specific workspaces (and the panel's off-toggle writes a dwindle rule, its
--- mode toggle a lua:rows rule). When the plugin is disabled the providers
--- stay registered but dormant: nothing claims general.layout or any
--- workspace, so the compositor falls back to the user's layouts.
-if opts_enabled then
+-- specific workspaces (and the panel's off-toggle writes a dwindle rule).
+-- When the plugin is disabled the provider stays registered but dormant:
+-- nothing claims general.layout or any workspace, so the compositor falls
+-- back to the user's layouts.
+-- Extracted for the config.reloaded handler: lua-registered rules are
+-- dropped on reload and this module stays in package.loaded, so without
+-- re-emitting every managed workspace silently falls to general.layout.
+local function emit_layout_claims()
+  if not opts_enabled then return end
   hl.config({ general = { layout = "lua:columns" } })
-
-  -- Emit workspace rules only for entries wanting a lua provider: "mix"
-  -- claims the dwindle-emulating lua:tree layout (expansion over tiling
-  -- without dwindle's clamps); scrolling/floating bases claim the workspace
-  -- through omarchy's own saved-mode files.
+  -- Every managed workspace claims the single "columns" provider; the mode
+  -- (columns/rows/mix) is only read inside the provider's dispatch, so a
+  -- mode switch never needs the workspace's provider binding to change.
   for name, o in pairs(config_cache) do
-    local layout = o.mode == "mix" and "lua:tree" or ("lua:" .. o.mode)
     if o.enabled and o.base == "dwindle"
         and (o.mode == "columns" or o.mode == "rows" or o.mode == "mix") then
-      hl.workspace_rule({ workspace = name, layout = layout })
+      hl.workspace_rule({ workspace = name, layout = "lua:columns" })
     end
   end
 end
+emit_layout_claims()
 
 -- ---------- structure ----------
 
@@ -600,9 +633,12 @@ local function reconcile(ctx, st, opts, stackOpen)
   st.cols = newCols
 
   -- Register unseen targets: stack onto the focused slot or append a slot.
+  -- For ~2s after an engine reset every window lands in its own slot so the
+  -- switch preserves the slot count instead of stacking everything.
+  local fresh = st.just_reset and (os.clock() - st.just_reset) < 2
   for _, addr in ipairs(order) do
     if not registered[addr] then
-      if stackOpen and #st.cols > 0 then
+      if stackOpen and not fresh and #st.cols > 0 then
         local ci = focused_col(st, live, addr)
         table.insert(st.cols[ci or #st.cols], addr)
       else
@@ -670,7 +706,12 @@ end
 -- Registers the flat layout under `name` with `outer` as the slot axis:
 -- "x" gives columns of vertical stacks (lua:columns), "y" gives rows of
 -- horizontal stacks (lua:rows).
-local function register_flat(name, outer)
+-- Only "columns" is registered: one provider means one lua instance per
+-- workspace — hyprland binds each registered layout in its own state, so
+-- registering rows/tree gave a workspace several racing instances whose
+-- saved structures clobbered each other. Rows and tree exist only as
+-- dispatch targets inside ENGINES.
+local function flat_spec(name, outer)
   local horizontal = outer == "x"
   -- open value that means "stack into the focused slot": the inner axis name.
   local stackOpenValue = horizontal and "vertical" or "horizontal"
@@ -683,10 +724,17 @@ local function register_flat(name, outer)
   local outerVerb = horizontal and "w" or "h"
   local innerVerb = horizontal and "h" or "w"
 
-  hl.layout.register(name, {
+  local spec = {
     recalculate = function(ctx)
       if #ctx.targets == 0 then return end
       local key = ws_key(ctx)
+      -- Provider instances are sticky once bound — a mode switch can leave
+      -- the workspace on another registered provider. Dispatch on the
+      -- desired engine so the render follows the mode regardless.
+      local want = key and desired_engine(key)
+      if want and want ~= name and ENGINES[want] then
+        return ENGINES[want].recalculate(ctx)
+      end
       local st = key and ws_state(key) or { cols = {}, colW = {}, h = {}, missing = {}, geom = {} }
       local opts = key and ws_opts(key) or { enabled = true, open = "horizontal", base = "dwindle", mode = "columns" }
       reset_on_layout_change(st, name)
@@ -921,6 +969,10 @@ local function register_flat(name, outer)
     layout_msg = function(ctx, msg)
       local key = ws_key(ctx)
       if not key then return false end
+      local want = desired_engine(key)
+      if want and want ~= name and ENGINES[want] then
+        return ENGINES[want].layout_msg(ctx, msg)
+      end
       local st = ws_state(key)
       reset_on_layout_change(st, name)
       local live = live_addrs(ctx)
@@ -1120,11 +1172,13 @@ local function register_flat(name, outer)
       save_state()
       return true
     end,
-  })
+  }
+  return spec
 end
 
-register_flat("columns", "x")
-register_flat("rows", "y")
+ENGINES.columns = flat_spec("columns", "x")
+ENGINES.rows = flat_spec("rows", "y")
+hl.layout.register("columns", ENGINES.columns)
 
 -- ---------- lua:tree : dwindle-emulating binary layout ----------
 --
@@ -1821,10 +1875,14 @@ local function tree_pointer_engine(st, ctx)
   drag_log("resize arm " .. a)
 end
 
-hl.layout.register("tree", {
+local tree_spec = {
   recalculate = function(ctx)
     if #ctx.targets == 0 then return end
     local key = ws_key(ctx)
+    local want = key and desired_engine(key)
+    if want and want ~= "tree" and ENGINES[want] then
+      return ENGINES[want].recalculate(ctx)
+    end
     local st = key and ws_state(key)
       or { cols = {}, colW = {}, h = {}, missing = {}, geom = {}, rects = {} }
     reset_on_layout_change(st, "tree")
@@ -1868,6 +1926,10 @@ hl.layout.register("tree", {
     -- "rejected layoutmsg" error that aborts the caller (o.workspace_mode
     -- dies halfway through floating a workspace).
     if not key then return true end
+    local want = desired_engine(key)
+    if want and want ~= "tree" and ENGINES[want] then
+      return ENGINES[want].layout_msg(ctx, msg)
+    end
     local st = ws_state(key)
     reset_on_layout_change(st, "tree")
     st.rects = st.rects or {}
@@ -2012,7 +2074,11 @@ hl.layout.register("tree", {
     save_state()
     return true
   end,
-})
+}
+-- Registered as a dispatch target only — the "columns" provider routes to
+-- it when a workspace's mode is "mix". Registering "tree" would bind a
+-- second provider instance with its own state on the workspace.
+ENGINES.tree = tree_spec
 
 -- A config reload re-applies file-defined animations and drops the runtime
 -- windowsMove leaf — let the next recalculate re-write it.
@@ -2026,8 +2092,9 @@ hl.on("config.reloaded", function()
     if register_management_binds then register_management_binds() end
     -- Rules registered by lua are dropped with the rest of the config; the
     -- module top level doesn't re-run (package.loaded), so re-arm here.
-    column_opts()
+    config_cache = column_opts()
     register_pop_rule()
+    emit_layout_claims()
   end, { timeout = 100, type = "oneshot" })
 end)
 
@@ -2042,14 +2109,18 @@ end)
 
 local function flat_layout_active()
   local ok, ws = pcall(hl.get_active_workspace)
-  local layout = ok and ws and ws.tiled_layout or ""
+  if not (ok and ws) then return false end
+  local engine = desired_engine(ws.name)
+  if engine then return engine ~= "tree" end
+  local layout = ws.tiled_layout or ""
   return layout == "lua:columns" or layout == "lua:rows" or layout == "lua:tree"
 end
 
--- Defined before register_management_binds so its closures see it.
+-- Defined before register_management_binds so its closures see it. The
+-- bound provider is always "columns"; the engine comes from the mode.
 local function tree_layout_active()
   local ok, ws = pcall(hl.get_active_workspace)
-  return ok and ws and ws.tiled_layout == "lua:tree"
+  return ok and ws and desired_engine(ws.name) == "tree"
 end
 
 -- Swap keys are rebound (not added): compositor swap already reorders stack
@@ -2176,7 +2247,7 @@ end
 -- other layout the original dispatcher is produced unchanged.
 local function tree_layout_active()
   local ok, ws = pcall(hl.get_active_workspace)
-  return ok and ws and ws.tiled_layout == "lua:tree"
+  return ok and ws and desired_engine(ws.name) == "tree"
 end
 
 -- args.window arrives as a selector string ("address:0x…"), never the
@@ -2207,13 +2278,8 @@ local function target_on_tree(w)
   local win = resolve_target_window(w)
   if not win then return tree_layout_active() end
   if win.floating then return false end
-  local ws
-  if win.workspace then
-    local key = win.workspace.name or win.workspace.id
-    local ok, w2 = pcall(hl.get_workspace, tostring(key))
-    ws = ok and w2 or nil
-  end
-  return ws ~= nil and ws.tiled_layout == "lua:tree"
+  local ws_name = win.workspace and (win.workspace.name or win.workspace.id)
+  return ws_name ~= nil and desired_engine(tostring(ws_name)) == "tree"
 end
 
 local function wrap_window_dsp(name, to_msg)

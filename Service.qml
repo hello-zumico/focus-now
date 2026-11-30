@@ -696,6 +696,7 @@ Item {
     return rows
   }
   property var workspaces: []
+  property var lastWorkspaceLayouts: ({})
   property int focusedWorkspaceId: 0
 
   function nodeCandidates() {
@@ -1256,13 +1257,36 @@ Item {
     id: workspaceRuleProc
     onExited: function(code) {
       if (!root || root.destroyed) return
-      if (code === 0) transitionExpandTimer.restart()
+      if (code === 0) {
+        transitionExpandTimer.restart()
+        workspaceIconTimer.restart()
+      }
       if (root.pendingColumnsVerifyName) {
         root.pendingColumnsVerify = root.pendingColumnsVerifyName
         root.pendingColumnsVerifyName = ""
         refreshWorkspaces()
       }
     }
+  }
+
+  // Omarchy's workspaces bar caches each workspace's layout glyph and only
+  // re-reads on an omarchy.workspaces refresh broadcast, which its own
+  // layout commands send. Plugin-driven changes (presets, bandNormalize,
+  // mode chips) bypass them, so broadcast once the rule and the persisted
+  // mode file have had a beat to land.
+  Timer {
+    id: workspaceIconTimer
+    interval: 400
+    repeat: false
+    onTriggered: {
+      workspaceIconProc.command = ["/usr/share/omarchy/bin/omarchy-shell", "-q", "omarchy.workspaces", "refresh"]
+      workspaceIconProc.running = false
+      workspaceIconProc.running = true
+    }
+  }
+
+  Process {
+    id: workspaceIconProc
   }
 
   Timer {
@@ -1419,6 +1443,22 @@ Item {
           }
         }
         root.workspaces = names
+
+        // The omarchy workspaces bar caches layout glyphs and only re-reads
+        // on an omarchy.workspaces refresh broadcast. Plugin-side rule
+        // writes broadcast via workspaceIconTimer, but layout changes can
+        // also arrive through paths that skip it (apply-time asserts,
+        // rebuildWorkspaceTree, external writers) — drift on the poll is
+        // the catch-all.
+        var drifted = false
+        var seen = root.lastWorkspaceLayouts
+        var nextLayouts = {}
+        for (var wi = 0; wi < names.length; wi++) {
+          nextLayouts[names[wi].name] = names[wi].layout
+          if (seen[names[wi].name] !== undefined && seen[names[wi].name] !== names[wi].layout) drifted = true
+        }
+        root.lastWorkspaceLayouts = nextLayouts
+        if (drifted) workspaceIconTimer.restart()
 
         // Workspace rules get dropped — reloads, saved-layout files from
         // omarchy-hyprland-workspace-layout-toggle, special workspaces cycling

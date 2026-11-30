@@ -68,6 +68,7 @@ Item {
   property string managedAddress: ""
   property string managedMode: ""
   property var ruleReassertedAt: ({})
+  property var floatProbeAddresses: ({})
   property double expandHoldUntil: 0
   property string heldAddress: ""
   property string releaseRestoreAddress: ""
@@ -1191,6 +1192,7 @@ Item {
         if (!root || root.destroyed || !root.ipcOwner) return
         var clients = Model.parseClients(text)
         var released = false
+        var releasedAddrs = {}
         for (var address in clients) {
           var win = clients[address]
           // The tag is the only ownership record — there is no shadow state to
@@ -1212,8 +1214,17 @@ Item {
               root.expandHoldUntil = Date.now() + root.config.fullscreenDelay
               root.log("managed cover released; expansion held")
               released = true
+              releasedAddrs[address] = true
             }
           }
+        }
+        // Float events queue a bookkeeping refresh behind this probe — it must
+        // not run before the verdict, or the apply would see the cover tag and
+        // re-cover the window the hold is meant to spare.
+        var pending = root.floatProbeAddresses
+        root.floatProbeAddresses = ({})
+        for (var pendingAddr in pending) {
+          if (!releasedAddrs[pendingAddr]) root.requestRefresh(pendingAddr)
         }
         // Leaving fullscreen keeps the same window focused, so no activewindow
         // event fires and the shrunken window is never re-expanded. Probe the
@@ -1762,11 +1773,19 @@ Item {
       }
       if (eventName === "changefloatingmode") {
         // Any unfloat may be a covered window's release — the probe decides by
-        // tag alone (a tagged window now tiled was released). The refresh keeps
-        // the apply's previous-window bookkeeping current for unmanaged floats.
+        // tag alone (a tagged window now tiled was released). The refresh must
+        // wait for that verdict: applying now would see the tag still on and
+        // re-cover before the probe can arm the release hold.
         var floatAddress = root.hyprAddress(address)
-        if (root.ipcOwner) fullscreenReleaseDebounce.restart()
-        if (floatAddress) root.requestRefresh(floatAddress)
+        if (root.ipcOwner) {
+          if (floatAddress) {
+            var pending = root.floatProbeAddresses
+            pending[floatAddress] = true
+            root.floatProbeAddresses = pending
+          }
+          fullscreenReleaseDebounce.restart()
+        }
+        else if (floatAddress) root.requestRefresh(floatAddress)
         else snapshotProbe.running = true
         return
       }

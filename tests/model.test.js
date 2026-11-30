@@ -316,7 +316,10 @@ test("state bridge refreshes only when the active window changes floating state"
   assert.match(install, /focus_now_pop_restore/)
   assert.match(install, /deferred_refresh\(window\.address\)/)
   assert.match(install, /bridge\.deferred_refresh = deferred_refresh/)
-  assert.match(install, /active\.address ~= address[\s\S]*hl\.timer\(function\(\) refresh_if_active\(address\) end, \{ timeout = timeout or 350/)
+  // The deferred path serves pop-restore markers and pop-tag gains — both
+  // floating windows — so it must NOT route through refresh_if_active, whose
+  // floating filter would drop exactly the refreshes it exists to deliver.
+  assert.match(install, /hl\.timer\(function\(\) local active = hl\.get_active_window\(\); if not active or active\.address ~= address then return end; hl\.exec_cmd\(refresh_command\) end/)
   assert.match(install, /ipc call focus-now refresh/)
   assert.match(install, /'\/opt\/my quickshell' -p '\/opt\/my shell'/)
   assert.doesNotMatch(install, /while|sleep/)

@@ -2887,10 +2887,10 @@ try {
   // without a marker, flatten only when a sibling is provably unreachable —
   // small slivers in a non-comb tree are converged output, not damage.
   const preTarget = postClear[requestedAddress]
+  let transitioned = false
   if (preTarget) {
     const wsId = String(preTarget.workspaceId)
     const marker = "/tmp/focus-now-transition-" + wsId.replace(/[^A-Za-z0-9]/g, "_")
-    let transitioned = false
     try {
       transitioned = fs.existsSync(marker)
       if (transitioned) fs.unlinkSync(marker)
@@ -3202,8 +3202,12 @@ try {
     // spent — get the band fallback once per window set: the workspace
     // switches to the flat rows layout, where every leaf is a band and
     // the floor lands on the height axis. Bounded by bandN like the ladder.
+    // A transition consume this apply means landed rects are still
+    // pre-flatten geometry — every sibling reads over-collapse until the
+    // first pin cycle settles, so the permanent mode switch must wait for
+    // steady-state evidence on a later apply.
     let bandRan = false
-    if ((prevRec.bandN || 0) < 1 && targetWindow) {
+    if (!transitioned && (prevRec.bandN || 0) < 1 && targetWindow) {
       const overCollapse = a => {
         const t = targets[a], w = landed[a]
         if (!t || !w || canPin(a, w, t)) return false

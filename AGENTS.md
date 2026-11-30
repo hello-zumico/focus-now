@@ -381,3 +381,16 @@ detected and left alone.
   pointer steals focus (dismisses context menus, expands the wrong window).
   Floating workspaces run with follow_mouse off; the geometric pick stays
   the focus path there (mirroring the bridge's active_workspace_floats).
+
+## Mechanical stop conditions
+
+When the user specifies a mechanical stop condition — "run until X",
+"repeat until clean", "keep going until there are no defects" — treat it
+as a hard loop invariant. Do not report, summarize, or end the turn until
+the condition is literally met. Do not reclassify remaining failures as
+non-issues to justify stopping: judgment about whether a failure "counts"
+is not yours to make when the criterion is explicit. Intermediate green
+results do not satisfy "until there are no defects" — a single clean run
+after flaky history is evidence, not conclusion; keep going until the
+criterion is unambiguous and stable. Work silently through retries and
+fixes; one report at the end.

@@ -393,7 +393,7 @@ Item {
   // off and the omarchy layer decides.
   function workspaceDesiredLayout(name) {
     var entry = workspaceColumnsEntry(name)
-    if (!entry.enabled) return ""
+    if (!entry.enabled || !config.enabled) return ""
     if (entry.base !== "dwindle") return entry.base
     // A single registered provider ("columns") claims every managed
     // workspace; its dispatch reads the mode, so the rule never varies.
@@ -522,7 +522,7 @@ Item {
   // floating arrange, and the saved-mode machinery stay in sync; release
   // replays the workspace's own saved file or the omarchy default.
   function workspaceRuleEval(name, desired) {
-    if (!root.ipcOwner) return
+    if (!root.ipcOwner || !desired) return
     root.pendingColumnsVerifyName = String(desired).indexOf("lua:") === 0 ? String(name) : ""
     root.pendingColumnsVerify = ""
     // Switching a workspace's provider retiles every window and delivers a
@@ -593,12 +593,13 @@ Item {
       var fileMode = eq2 >= 0 ? rest.slice(eq2 + 1) : ""
       var entry = configured[name]
       if (!entry || !real || real === "missing" || real === "nil") continue
-      // A disabled preset that is still on a lua provider has a stale
-      // workspace rule the release eval did not retract (rules persist until
-      // overwritten, and a later reload can resurrect the claim). Release it
-      // — otherwise the workspace sits on a dormant layout: no expansion, no
-      // reassert, nothing owns it.
-      if (!entry.enabled) {
+      // A disabled preset — or any preset while the plugin is disabled —
+      // that is still on a lua provider has a stale workspace rule the
+      // release eval did not retract (rules persist until overwritten, and
+      // a later reload can resurrect the claim). Release it — otherwise the
+      // workspace sits on a dormant layout: no expansion, no reassert,
+      // nothing owns it.
+      if (!entry.enabled || (root.config && root.config.enabled === false)) {
         if (String(real).indexOf("lua:") !== 0) continue
         if (Date.now() - (reasserted[name] || 0) <= 30000) continue
         reasserted[name] = Date.now()

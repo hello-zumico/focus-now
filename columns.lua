@@ -731,6 +731,17 @@ local function flat_spec(name, outer)
     recalculate = function(ctx)
       if #ctx.targets == 0 then return end
       local key = ws_key(ctx)
+      if key then ws_opts(key) end -- fires the throttled column_opts re-read
+      if not opts_enabled then
+        -- Disabled: the bound provider cannot unbind (provider bindings are
+        -- sticky through rules and reloads), so render a neutral even split
+        -- instead of re-asserting the frozen managed geometry.
+        local w = math.floor(ctx.area.w / #ctx.targets)
+        for i, t in ipairs(ctx.targets) do
+          t:place({ x = ctx.area.x + (i - 1) * w, y = ctx.area.y, w = w, h = ctx.area.h })
+        end
+        return
+      end
       -- Provider instances are sticky once bound — a mode switch can leave
       -- the workspace on another registered provider. Dispatch on the
       -- desired engine so the render follows the mode regardless.

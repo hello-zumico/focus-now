@@ -963,7 +963,14 @@ function uninstallHoverBridgeEval(followMouse, refocus) {
     'if bridge then if bridge.workspace_subscription then pcall(function() bridge.workspace_subscription:remove() end) end; if bridge.monitor_subscription then pcall(function() bridge.monitor_subscription:remove() end) end; if type(o) == "table" and bridge.workspace_mode and o.workspace_mode == bridge.wrapped_workspace_mode then o.workspace_mode = bridge.workspace_mode end end',
     activeWorkspaceFloatsEval(),
     'local restore_follow = ' + Number(followMouse),
-    'if bridge and tonumber(bridge.restore_follow_mouse) ~= nil then restore_follow = tonumber(bridge.restore_follow_mouse) elseif active_workspace_floats() then restore_follow = 0 end',
+    // If the live value differs from what the bridge last applied, the mode
+    // system re-asserted a newer baseline after our write (e.g. floating →
+    // dwindle between heal ticks) — that fresh value is a better restore
+    // target than a saved one captured in the old context.
+    'local current_follow = hl.get_config("input.follow_mouse"); ' +
+    'if bridge and tonumber(current_follow) ~= nil and tonumber(bridge.applied_follow) ~= nil and tonumber(current_follow) ~= tonumber(bridge.applied_follow) then restore_follow = tonumber(current_follow) ' +
+    'elseif active_workspace_floats() then restore_follow = 0 ' +
+    'elseif bridge and tonumber(bridge.restore_follow_mouse) ~= nil then restore_follow = tonumber(bridge.restore_follow_mouse) end',
     'local restore_refocus = ' + (refocus ? 'true' : 'false'),
     'if bridge and bridge.restore_mouse_refocus ~= nil then restore_refocus = bridge.restore_mouse_refocus end',
     'local restore_warps = false',

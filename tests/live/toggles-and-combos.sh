@@ -32,9 +32,10 @@ check_opt "floating ws → follow_mouse 0" input:follow_mouse 0
 json_set .includeFloating true; settle
 check_opt "includeFloating on floating ws → follow_mouse 1" input:follow_mouse 1
 # expansion of a floating window under includeFloating
-zx=$(cx $ZEN); zw=$(cw $ZEN)
-hyprctl eval "hl.dispatch(hl.dsp.cursor.warp({ x = $zx + $zw // 2, y = 400 }))" >/dev/null 2>&1 || hyprctl dispatch movecursor $((zx+zw/2)) 400 >/dev/null 2>&1
-focus $ZEN; settle
+focus $ZEN; sleep 0.8
+hyprctl eval 'hl.dispatch(hl.dsp.window.bring_to_top({ window = "address:'"$ZEN"'" }))' >/dev/null 2>&1; sleep 0.5
+hyprctl eval "hl.dispatch(hl.dsp.cursor.move({ x = $(cx $ZEN) + $(cw $ZEN) // 2, y = $(cy $ZEN) + $(ch $ZEN) // 2 }))" >/dev/null 2>&1
+settle
 check_range "zen float expanded (width mult ≈ share)" "$(cw $ZEN)" 1100 1450
 json_set .includeFloating false; settle
 fn workspaceBase 1 dwindle; settle
@@ -45,7 +46,9 @@ check_range "devin expanded back on columns" "$(cw $DEVIN)" 1200 1450
 section "enabled toggle"
 fn toggle; sleep 3; settle    # triggers hyprctl reload
 focus $ZEN; settle
-check "zen not expanded while disabled" "$([ -n "$(cw $ZEN)" ] && [ "$(cw $ZEN)" -lt 800 ] && echo 1 || echo 0)" 1
+maxw=$(hyprctl -j clients | python3 -c "import json,sys;print(max((c['size'][0] for c in json.load(sys.stdin) if c['workspace']['id']==1), default=0))")
+check "no window stuck expanded while disabled" "$([ "$maxw" -gt 0 ] && [ "$maxw" -lt 1100 ] && echo 1 || echo 0)" 1
+check "zen not expanded while disabled" "$([ -n "$(cw $ZEN)" ] && [ "$(cw $ZEN)" -lt 1100 ] && echo 1 || echo 0)" 1
 fn toggle; sleep 3; settle
 focus $STEAM; settle
 check_range "steam expanded after re-enable" "$(cw $STEAM)" 1000 1450

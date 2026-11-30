@@ -354,12 +354,18 @@ test("legacy focus events cannot overwrite the pending window address", () => {
   const end = source.indexOf("\n    }\n  }", start)
   const body = source.slice(start + "    function onRawEvent(event) {".length, end)
   const requests = []
-  const root = { ipcOwner: true, requestRefresh: address => requests.push(address) }
+  const root = { ipcOwner: true, lastHandledAddress: "", hyprAddress: a => "0x" + a, requestRefresh: address => requests.push(address) }
   const probe = { running: false }
   const dispatch = new Function("root", "event", "snapshotProbe", body)
   dispatch(root, { name: "activewindowv2", parse: () => ["abc123"] }, probe)
   dispatch(root, { name: "activewindow", parse: () => ["foot", "Terminal"] }, probe)
   assert.deepEqual(requests, ["abc123"])
+  // The apply's own focus dispatches echo back for the handled window —
+  // an echo must not re-arm a refresh (it self-sustains into a loop).
+  requests.length = 0
+  root.lastHandledAddress = "0xabc123"
+  dispatch(root, { name: "activewindowv2", parse: () => ["abc123"] }, probe)
+  assert.deepEqual(requests, [])
 })
 
 test("workspace cycling normalizes Lua tiling and persists through the service", () => {

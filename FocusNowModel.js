@@ -888,6 +888,22 @@ function mouseConfigEval(followMouse, refocus) {
     ' }, cursor = { no_warps = ' + (refocus ? 'false' : 'true') + ' } })'
 }
 
+// Drift-guarded variant for the periodic re-check: re-writing follow_mouse
+// re-evaluates pointer focus and emits a synthetic enter, which wakes the
+// hover monitor and runs a full apply — a steady ~5s churn of GEOM emits
+// and re-places. Writing only on mismatch keeps the idle pass a pure read.
+function mouseConfigGuardedEval(followMouse, refocus) {
+  var follow = typeof followMouse === "string" ? followMouse : String(Number(followMouse))
+  var refocusLua = refocus ? 'true' : 'false'
+  var warpsLua = refocus ? 'false' : 'true'
+  return 'local wf = ' + follow + '; ' +
+    'local inp = {}; ' +
+    'if hl.get_config("input.follow_mouse") ~= wf then inp.follow_mouse = wf end; ' +
+    'if hl.get_config("input.mouse_refocus") ~= ' + refocusLua + ' then inp.mouse_refocus = ' + refocusLua + ' end; ' +
+    'if next(inp) then hl.config({ input = inp }) end; ' +
+    'if hl.get_config("cursor.no_warps") ~= ' + warpsLua + ' then hl.config({ cursor = { no_warps = ' + warpsLua + ' } }) end'
+}
+
 function activeWorkspaceFloatsEval() {
   return 'local function active_workspace_floats() local workspace = hl.get_active_workspace(); if not workspace then return false end; for _, window in ipairs(hl.get_workspace_windows(tostring(workspace.id))) do for _, tag in ipairs(window.tags or {}) do if tag == "omarchy-floating-workspace" then return true end end end; local state_home = os.getenv("XDG_STATE_HOME"); if not state_home or state_home == "" then state_home = (os.getenv("HOME") or "") .. "/.local/state" end; local file = io.open(state_home .. "/omarchy/workspace-layouts/" .. tostring(workspace.id) .. ".lua", "r"); if file then local text = file:read("*a") or ""; file:close(); return text:match([[mode%s*=%s*"floating"]]) ~= nil end; file = io.open(state_home .. "/omarchy/workspace-layouts/default.lua", "r"); if file then local text = file:read("*a") or ""; file:close(); return text:match([[default%s*=%s*"floating"]]) ~= nil end; return false end'
 }
@@ -921,7 +937,7 @@ function installHoverBridgeEval(includeFloating, refocus) {
       'bridge.restore_mouse_refocus = hl.get_config("input.mouse_refocus"); ' +
       'bridge.restore_no_warps = hl.get_config("cursor.no_warps"); ' +
       'bridge.applied_follow = ' + (includeFloating ? '1' : '(floats and 0 or 1)') + '; ' +
-      mouseConfigEval(appliedFollow, refocus) + '; ' +
+      mouseConfigGuardedEval(appliedFollow, refocus) + '; ' +
       'hl.timer(function() hover_focus_once(generation) end, { type = "oneshot", timeout = 5000 }) ' +
     'end',
     'bridge.timer_generation = (bridge.timer_generation or 0) + 1',

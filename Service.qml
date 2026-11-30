@@ -1813,7 +1813,13 @@ Item {
         return
       }
       if (eventName !== "activewindowv2") return
-      if (address) root.requestRefresh(address)
+      // The apply's own focus dispatches echo back as activewindowv2 for the
+      // window it just expanded — a refresh for the handled address re-arms
+      // the debounce, the next apply re-focuses, and the loop never settles.
+      if (address) {
+        if (root.hyprAddress(address) === root.lastHandledAddress) return
+        root.requestRefresh(address)
+      }
       else snapshotProbe.running = true
     }
   }

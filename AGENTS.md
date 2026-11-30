@@ -382,15 +382,30 @@ detected and left alone.
   Floating workspaces run with follow_mouse off; the geometric pick stays
   the focus path there (mirroring the bridge's active_workspace_floats).
 
-## Mechanical stop conditions
+#
+
+# Explicit user instructions override agent defaults — ALWAYS
+
+An explicit instruction from the user ("run until X", "don't report until
+done", "do it this way") outranks every agent-side default: convenience,
+habits, judgment about what "counts", the urge to summarize and exit, and
+any instinct about what the user "really" wants. When the instruction and
+the agent's preference conflict, the instruction wins — every time, no
+reinterpretation.
+
+## Mechanical stop conditions — unmonitored loops
 
 When the user specifies a mechanical stop condition — "run until X",
-"repeat until clean", "keep going until there are no defects" — treat it
-as a hard loop invariant. Do not report, summarize, or end the turn until
-the condition is literally met. Do not reclassify remaining failures as
-non-issues to justify stopping: judgment about whether a failure "counts"
-is not yours to make when the criterion is explicit. Intermediate green
-results do not satisfy "until there are no defects" — a single clean run
-after flaky history is evidence, not conclusion; keep going until the
-criterion is unambiguous and stable. Work silently through retries and
-fixes; one report at the end.
+"repeat until clean", "keep going until there are no defects" — the loop
+runs unattended:
+
+- ZERO intermediate output. No per-cycle reports, no progress narration,
+  no "found a bug, fixing" commentary, no turn-ending summaries that wait
+  for the user. Text between tool calls IS reporting — it counts.
+- Do not stop early on judgment ("these failures are just test flakes",
+  "close enough", "verified manually"). The criterion decides, not the
+  agent. A failure counts as a failure until the criterion itself says
+  otherwise.
+- A single clean pass after flaky history is evidence, not conclusion —
+  keep iterating until the criterion is unambiguously and stably met.
+- Emit exactly ONE report, at the end, when the stop condition is met.

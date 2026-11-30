@@ -388,7 +388,6 @@ function applyScrollingMode() {
   const target = clients[requestedAddress]
   const windows = target ? Model.workspaceWindows(clients, target, includeFloating) : []
   const columns = target ? Model.clusterStrips(windows, "x") : []
-  const share = columns.length > 1 ? options.widthMultiplier : 1
   const mon = target ? Model.monitorForWindow(target, monitors()) : null
   const wa = mon && mon.wa
   let gaps = [0, 0, 0, 0]
@@ -402,9 +401,14 @@ function applyScrollingMode() {
   const areaW = wa ? wa.w - gaps[3] - gaps[1] : 0
   const collapseShare = areaW > 0 ? Math.min(0.5, Math.max(0.005, options.collapseSize / areaW)) : 0.02
   // Same contract as the tiled layouts: collapse every sibling column to
-  // collapseSize, then expand the focused column to its share. colresize acts
-  // on the focused column, so each sibling is focused in turn; focus returns
-  // to the target at the end.
+  // collapseSize, then the focused column free-fills the remainder — a fixed
+  // multiplier share would leave dead space at the viewport edge, since
+  // scrolling does not stretch columns to fill the monitor.
+  const focusShare = columns.length > 1
+    ? Math.round(Math.max(collapseShare, 1 - collapseShare * (columns.length - 1)) * 1000) / 1000
+    : 1
+  // colresize acts on the focused column, so each sibling is focused in turn;
+  // focus returns to the target at the end.
   const ops = []
   for (const strip of columns) {
     if (strip.windows.some(w => w.address === requestedAddress)) continue
@@ -417,7 +421,7 @@ function applyScrollingMode() {
   }
   ops.push(
     'hl.dispatch(hl.dsp.focus({ window = "address:' + requestedAddress + '" }))',
-    'hl.dispatch(hl.dsp.layout("colresize ' + share + '"))'
+    'hl.dispatch(hl.dsp.layout("colresize ' + focusShare + '"))'
   )
   lua(
     'local target = nil; for _, w in ipairs(hl.get_windows()) do if ' +

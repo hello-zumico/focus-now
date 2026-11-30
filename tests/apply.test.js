@@ -624,7 +624,10 @@ test("scrolling layout applies the column share without a redundant center", t =
   }))
   const result = runApply(fx, applyArgs(fx, "a"))
   assert.equal(result.stdout, '{"address":"a","managed":""}')
-  assert.equal(result.state.colresize, "0.85")
+  // The focused column free-fills the remainder after the sibling collapses:
+  // a fixed multiplier share would leave dead space at the viewport edge —
+  // scrolling does not stretch columns to fill the monitor.
+  assert.equal(result.state.colresize, "0.943")
   assert.equal(result.state.centered, undefined)
 })
 
@@ -641,7 +644,7 @@ test("a special workspace's layout wins over the reported active workspace", t =
   }))
   const result = runApply(fx, applyArgs(fx, "a"))
   assert.equal(result.stdout, '{"address":"a","managed":""}')
-  assert.equal(result.state.colresize, "0.85")
+  assert.equal(result.state.colresize, "0.943")
   assert.equal(result.state.centered, undefined)
 })
 

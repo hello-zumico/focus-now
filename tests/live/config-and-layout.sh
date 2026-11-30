@@ -43,7 +43,9 @@ section "collapseSize"
 focus $STEAM; settle
 fn collapseSize 100; settle   # emit may need a refresh; collapse applies on next apply
 focus $ZEN; settle
-for i in $(seq 1 30); do w=$(cw $DEVIN); [ -n "$w" ] && [ "$w" -ge 85 ] && break; sleep 0.5; done
+# poll for the sibling to LAND in the sliver range — >=85 alone is satisfied
+# by a still-expanded window on the first read.
+for i in $(seq 1 40); do w=$(cw $DEVIN); [ -n "$w" ] && [ "$w" -ge 85 ] && [ "$w" -le 130 ] && break; sleep 0.5; done
 check_range "zen sibling sliver ~100" "$(cw $DEVIN)" 85 130
 fn collapseSize 57; settle
 
@@ -51,6 +53,7 @@ section "expandMode near"
 fn near; settle
 focus $DEVIN; settle
 expand_check "devin expanded ~1328" $DEVIN 1200 1450
+for i in $(seq 1 40); do w=$(cw $ZEN); [ -n "$w" ] && [ "$w" -ge 10 ] && [ "$w" -le 60 ] && break; sleep 0.5; done
 check_range "zen collapsed ~32" "$(cw $ZEN)" 10 60
 
 section "expandMode off"
@@ -66,7 +69,7 @@ focus $NAUT; settle
 cover_check "naut covered tag" $NAUT
 for i in $(seq 1 30); do [ "$(cfloat $NAUT)" == "True" ] && break; sleep 0.5; done
 check "naut floating" "$(cfloat $NAUT)" "True"
-for i in $(seq 1 10); do [ "$(cx $NAUT)" == "0" ] && break; sleep 0.5; done
+for i in $(seq 1 30); do [ "$(cx $NAUT)" == "0" ] && break; sleep 0.5; done
 check "naut at 0,0" "$(cx $NAUT)" 0
 check_range "naut cover width" "$(cw $NAUT)" 1500 1560
 
@@ -98,9 +101,13 @@ t0=$(date +%s%N)
 for i in $(seq 1 40); do w=$(cw $ZEN); [ -n "$w" ] && [ "$w" -gt 1000 ] && break; sleep 0.05; done
 ms=$(( ($(date +%s%N) - t0) / 1000000 ))
 check_range "expansion lands fast w/ 100ms delay" "$ms" 0 1500
-fn hoverDelay 2500; settle
+fn hoverDelay 2000; settle
 # hoverDelay is the service's focus-event debounce — a dispatch focus runs the
 # same path (synthetic cursor warps can't produce real pointer-enter events).
+# Precondition: steam must be a collapsed sliver, else the first width poll
+# reads a stale expansion and exits the loop instantly.
+focus $NAUT; settle
+for i in $(seq 1 30); do w=$(cw $STEAM); [ -n "$w" ] && [ "$w" -lt 400 ] && break; sleep 0.4; done
 t0=$(date +%s%N)
 focus $STEAM
 for i in $(seq 1 300); do w=$(cw $STEAM); [ -n "$w" ] && [ "$w" -gt 1000 ] && break; sleep 0.05; done

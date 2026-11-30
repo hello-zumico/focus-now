@@ -1259,17 +1259,20 @@ Item {
     }
   }
 
-  // Omarchy's workspaces bar caches each workspace's layout glyph and only
-  // re-reads on an omarchy.workspaces refresh broadcast, which its own
-  // layout commands send. Plugin-driven changes (presets, bandNormalize,
-  // mode chips) bypass them, so broadcast once the rule and the persisted
-  // mode file have had a beat to land.
+  // Omarchy's workspaces bar and dock each cache workspace layout modes and
+  // only re-read on the refresh broadcasts its own layout commands send —
+  // omarchy.workspaces refreshes the bar glyph, omarchy.dock refreshes the
+  // floating-workspace dock. Plugin-driven changes (presets, bandNormalize,
+  // mode chips) bypass them, so broadcast both once the rule and the
+  // persisted mode file have had a beat to land.
   Timer {
     id: workspaceIconTimer
     interval: 400
     repeat: false
     onTriggered: {
-      workspaceIconProc.command = ["/usr/share/omarchy/bin/omarchy-shell", "-q", "omarchy.workspaces", "refresh"]
+      workspaceIconProc.command = ["/bin/sh", "-c",
+        "/usr/share/omarchy/bin/omarchy-shell -q omarchy.workspaces refresh; " +
+        "/usr/share/omarchy/bin/omarchy-shell -q omarchy.dock refresh"]
       workspaceIconProc.running = false
       workspaceIconProc.running = true
     }

@@ -299,10 +299,13 @@ local function column_opts()
   if not f then return {} end
   local text = f:read("a")
   f:close()
-  -- Top-level options only: workspace presets under "columns" carry their
-  -- own "enabled" flags, so a raw match would treat one disabled preset as
-  -- the plugin being off.
-  local head = text:match('^(.-)"columns"') or text
+  -- Top-level options only: section blocks carry their own "enabled" flags
+  -- (columns presets, groups, blur, ...), so strip them and read scalars
+  -- from whatever remains — JSON key order is not guaranteed.
+  local head = text
+  for _, sec in ipairs({ "columns", "groups", "popup", "blur", "transparency" }) do
+    head = head:gsub('"' .. sec .. '"%s*:%s*%b{}', "", 1)
+  end
   opts_enabled = head:match('"enabled"%s*:%s*false') == nil
   opts_expand = head:match('"expandMode"%s*:%s*"off"') == nil
   opts_collapse = tonumber(head:match('"collapseSize"%s*:%s*(%d+)')) or 32

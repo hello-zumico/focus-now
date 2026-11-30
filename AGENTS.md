@@ -284,7 +284,11 @@ gap pads, so residue under target is expected. Test apply processes share
 match ANY `"enabled": false` in the file — including per-workspace presets
 under `columns.*` — so disabling one workspace preset made the whole
 window-management bind block (swap + resize keys) skip at load. The reads
-are now scoped to the text before `"columns"`.
+now strip the section blocks (`columns`/`groups`/`popup`/`blur`/
+`transparency`, `%b{}` matches) and read scalars from what remains —
+scoping to the text before `"columns"` broke when `columns` became the
+first key in the file (empty `head` → every top-level option silently
+defaulted, e.g. `collapseSize` stuck at 32).
 
 Related: `hyprctl reload` recreates the whole lua state (globals, binds,
 `hl.on` handlers all wiped) and re-runs modules from the top — binds must

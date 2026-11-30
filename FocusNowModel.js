@@ -1155,8 +1155,11 @@ function clearOtherFullscreenEval(address) {
       'if t == "focus-now-fs" or t == "focus-now-max" then owned = true end end; ' +
       'owned = owned or (other.fullscreen ~= 0 and other.fullscreen_client == 1); ' +
       'if owned then ' +
-      'if other.fullscreen ~= 0 then hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, window = "address:" .. other.address })) end; ' +
-      'if other.floating then hl.dispatch(hl.dsp.window.float({ window = "address:" .. other.address, action = "off" })) end; ' +
+      // Each release is pcall'd: a dispatch throwing mid-loop (a client
+      // remapping or unmapping between reads) would orphan every cover after
+      // it — and abort the eval before the caller's cover emit runs.
+      'if other.fullscreen ~= 0 then pcall(hl.dispatch, hl.dsp.window.fullscreen_state({ internal = 0, client = 0, window = "address:" .. other.address })) end; ' +
+      'if other.floating then pcall(hl.dispatch, hl.dsp.window.float({ window = "address:" .. other.address, action = "off" })) end; ' +
       'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:" .. other.address, tag = "-focus-now-fs" })); ' +
       'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:" .. other.address, tag = "-focus-now-max" })) end ' +
     'end end end'
@@ -1168,8 +1171,8 @@ function clearAllManagedFullscreenEval() {
     'if t == "focus-now-fs" or t == "focus-now-max" then owned = true end end; ' +
     'owned = owned or (w.fullscreen ~= 0 and w.fullscreen_client == 1); ' +
     'if owned then ' +
-    'if w.fullscreen ~= 0 then hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, window = "address:" .. w.address })) end; ' +
-    'if w.floating then hl.dispatch(hl.dsp.window.float({ window = "address:" .. w.address, action = "off" })) end; ' +
+    'if w.fullscreen ~= 0 then pcall(hl.dispatch, hl.dsp.window.fullscreen_state({ internal = 0, client = 0, window = "address:" .. w.address })) end; ' +
+    'if w.floating then pcall(hl.dispatch, hl.dsp.window.float({ window = "address:" .. w.address, action = "off" })) end; ' +
     'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:" .. w.address, tag = "-focus-now-fs" })); ' +
     'pcall(hl.dispatch, hl.dsp.window.tag({ window = "address:" .. w.address, tag = "-focus-now-max" })) end ' +
     'end'

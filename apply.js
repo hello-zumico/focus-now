@@ -178,6 +178,16 @@ function emit(mode) {
   process.stdout.write(JSON.stringify(payload) + "\n")
 }
 
+function emitBail() {
+  // A bail is not a handled event: the service dedupes focus events on
+  // lastHandledAddress, so exiting silently leaves this address "handled"
+  // forever and drops every real focus event for it. The flag tells the
+  // service to unmark without touching managed tracking.
+  if (foreignManaged) return
+  emitted = true
+  process.stdout.write(JSON.stringify({ address: requestedAddress, managed: "", bail: true }) + "\n")
+}
+
 function delay(milliseconds) {
   spawnSync("/usr/bin/sleep", [String(milliseconds / 1000)], { stdio: "ignore" })
 }
@@ -2255,12 +2265,23 @@ function applyLuaColumns(initialClients, layout) {
   const focusedFloor = Math.min(Math.max(240, collapse), oSpan - oPads)
   const roomForOthers = Math.max(0, oSpan - oPads - focusedFloor)
   const oScale = otherSum > roomForOthers && otherSum > 0 ? roomForOthers / otherSum : 1
+  // The multiplier caps the focused slot's share of the span (columns use
+  // widthMultiplier on x, rows heightMultiplier on y); siblings split
+  // whatever it leaves, proportional to their minimums — the planner's
+  // distributeRemaining contract.
+  const oMult = outer === "x" ? options.widthMultiplier : options.heightMultiplier
+  const oSpanNet = Math.max(1, oSpan - oPads)
+  const focusedShare = otherSum <= 0 ? oSpanNet
+    : Math.max(1, Math.min(oSpanNet - otherSum * oScale,
+      Math.max(focusedFloor, Math.round(oSpanNet * oMult))))
+  const sibGrow = otherSum * oScale > 0
+    ? Math.max(1, (oSpanNet - focusedShare) / (otherSum * oScale)) : 1
   let cursor = oStart
   for (let i = 0; i < n; i++) {
     const slot = slots[i]
     const share = i === focusedIndex
-      ? Math.max(1, oSpan - oPads - otherSum * oScale)
-      : Math.max(1, Math.round(sibMin(slot) * oScale))
+      ? focusedShare
+      : Math.max(1, Math.round(sibMin(slot) * oScale * sibGrow))
     const before = i === 0 ? FLAT_EDGE : FLAT_SEAM
     const after = i === n - 1 ? FLAT_EDGE : FLAT_SEAM
     const pos = cursor + before
@@ -2277,13 +2298,22 @@ function applyLuaColumns(initialClients, layout) {
     const iRoom = Math.max(0, iAvail - iFocusedFloor)
     const iScale = collapse * others > iRoom && others > 0 ? iRoom / (collapse * others) : 1
     const iSib = Math.max(1, Math.round(collapse * iScale))
+    // Same multiplier contract on the member axis: the focused member caps
+    // at its share and the collapsed members split the slack.
+    const iBars = slotFocused
+      ? members.reduce((sum, mm) => sum + (mm.address !== requestedAddress ? memberBar(mm) : 0), 0) : 0
+    const iMult = inner === "x" ? options.widthMultiplier : options.heightMultiplier
+    const iFocusedShare = others <= 0 ? Math.max(1, iAvail - iBars)
+      : Math.max(1, Math.min(iAvail - iSib * others - iBars,
+        Math.max(iFocusedFloor, Math.round(iAvail * iMult))))
+    const iGrow = iSib * others > 0
+      ? Math.max(1, (iAvail - iFocusedShare - iBars) / (iSib * others)) : 1
     for (let j = 0; j < m; j++) {
       const w = members[j]
       const isFocused = slotFocused && w.address === requestedAddress
       let size
       if (slotFocused) {
-        const iBars = members.reduce((sum, mm) => sum + (mm.address !== requestedAddress ? memberBar(mm) : 0), 0)
-        size = isFocused ? Math.max(1, iAvail - iSib * others - iBars) : iSib + memberBar(w)
+        size = isFocused ? iFocusedShare : Math.round(iSib * iGrow) + memberBar(w)
       } else {
         const curSum = members.reduce((sum, mm) => sum + Math.max(1, ihi(mm) - ilo(mm)), 0)
         size = Math.max(1, Math.round(iAvail * Math.max(1, ihi(w) - ilo(w)) / curSum)) + memberBar(w)
@@ -2620,6 +2650,7 @@ try {
   trace("ENTER " + requestedAddress.slice(-6))
   if (active() !== requestedAddress) {
     trace("BAIL " + requestedAddress.slice(-6) + " active=" + String(active()).slice(-6))
+    emitBail()
     process.exit(0)
   }
   // Concurrent applies interleave dispatches and race the repair cooldowns —

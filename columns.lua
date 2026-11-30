@@ -198,6 +198,8 @@ local config_next_read = 0
 local opts_enabled = true
 local opts_expand = true
 local opts_collapse = 32
+local opts_wmult = 0.85
+local opts_hmult = 0.85
 local opts_animate = true
 local opts_anim_speed = 0
 local anim_speed_written = 0
@@ -309,6 +311,8 @@ local function column_opts()
   opts_enabled = head:match('"enabled"%s*:%s*false') == nil
   opts_expand = head:match('"expandMode"%s*:%s*"off"') == nil
   opts_collapse = tonumber(head:match('"collapseSize"%s*:%s*(%d+)')) or 32
+  opts_wmult = tonumber(head:match('"widthMultiplier"%s*:%s*([%d%.]+)')) or 0.85
+  opts_hmult = tonumber(head:match('"heightMultiplier"%s*:%s*([%d%.]+)')) or 0.85
   opts_animate = head:match('"animate"%s*:%s*false') == nil
   opts_anim_speed = tonumber(head:match('"animateSpeed"%s*:%s*(%d+)')) or 0
   local gblock = text:match('"groups"%s*:%s*(%b{})') or ""
@@ -840,7 +844,38 @@ local function flat_spec(name, outer)
           end
         end
       end
-      widths[fvi or n] = math.max(1, avail - assigned)
+      if not opts_expand then
+        -- expandMode=off kills the focus-share contract: slots render at
+        -- their explicit sizes or an even split — nothing swells on focus.
+        local evens, fixed = 0, 0
+        for i in ipairs(cols) do
+          local w = col_w(st, cols[i].idx)
+          if is_flex(w) then evens = evens + 1 else fixed = fixed + w end
+        end
+        local each = evens > 0 and math.max(1, math.floor((avail - fixed) / evens)) or 0
+        for i in ipairs(cols) do
+          local w = col_w(st, cols[i].idx)
+          widths[i] = is_flex(w) and each or w
+        end
+      else
+        -- widthMultiplier (rows: heightMultiplier) caps the focused slot's
+        -- share of the span; the slack distributes over the sibling sizes
+        -- proportionally — the planner's distributeRemaining contract — so
+        -- siblings only grow above collapse when the user asks for a
+        -- smaller focused share.
+        -- A single slot fills the span regardless of the multiplier (the
+        -- planner's strips.length === 1 rule).
+        local outerMult = horizontal and opts_wmult or opts_hmult
+        local fW = assigned <= 0 and avail
+          or math.min(avail - assigned, math.max(floorW, math.floor(avail * outerMult + 0.5)))
+        widths[fvi or n] = math.max(1, fW)
+        local slack = avail - assigned - widths[fvi or n]
+        if slack > 0 and assigned > 0 then
+          for i in ipairs(cols) do
+            if i ~= fvi then widths[i] = widths[i] + widths[i] / assigned * slack end
+          end
+        end
+      end
 
       -- animate=off disables the windowsMove leaf in apply_anim_speed_leaf
       -- (persistent — muting animations:enabled mid-render raced the
@@ -903,7 +938,32 @@ local function flat_spec(name, outer)
             end
           end
         end
-        heights[bj] = math.max(1, vAvail - vAssigned)
+        if not opts_expand then
+          -- expandMode=off: members render at explicit sizes or an even
+          -- split — the focused member does not swell either.
+          local evens, fixed = 0, 0
+          for j, a in ipairs(vcol.members) do
+            local h = st.h[a]
+            if is_flex(h) then evens = evens + 1 else fixed = fixed + h end
+          end
+          local each = evens > 0 and math.max(1, math.floor((vAvail - fixed) / evens)) or 0
+          for j, a in ipairs(vcol.members) do
+            heights[j] = is_flex(st.h[a]) and each or st.h[a]
+          end
+        else
+          -- The multiplier caps the focused member's share on the stack
+          -- axis too; slack distributes over the collapsed members.
+          local innerMult = horizontal and opts_hmult or opts_wmult
+          local fH = vAssigned <= 0 and vAvail
+            or math.min(vAvail - vAssigned, math.max(opts_collapse, math.floor(vAvail * innerMult + 0.5)))
+          heights[bj] = math.max(1, fH)
+          local vSlack = vAvail - vAssigned - heights[bj]
+          if vSlack > 0 and vAssigned > 0 then
+            for j = 1, m do
+              if j ~= bj then heights[j] = heights[j] + heights[j] / vAssigned * vSlack end
+            end
+          end
+        end
 
         local my = y
         local mx = x

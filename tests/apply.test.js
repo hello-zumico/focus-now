@@ -392,7 +392,9 @@ test("a stale focused address exits without compositor side effects", t => {
   const b = win("b", 500, 40, 500, 760)
   const fx = fixture(t, workspaceState([a, b], { activewindow: b }))
   const result = runApply(fx, applyArgs(fx, "a"))
-  assert.equal(result.stdout, "")
+  // The bail payload unmarks the address in the service — a silent exit
+  // would leave it "handled" and drop every real focus event for it.
+  assert.equal(result.stdout, '{"address":"a","managed":"","bail":true}')
   assert.equal(result.log, "")
 })
 

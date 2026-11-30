@@ -93,6 +93,7 @@ Item {
   property var groupClients: []
   property var groupMonitors: ({})
   property bool groupLookApplied: false
+  property bool groupLookRestorePending: false
   property var groupLookSaved: null
   readonly property var groupBarsList: config.groups.enabled
     ? Model.groupBars(groupClients, groupMonitors, config.groups.position, root.groupLayoutsByWs) : []
@@ -112,10 +113,11 @@ Item {
   // The config-load path sets rawConfig before configLoaded, so the first
   // group-look sync can run before its own guard is satisfied — re-run when
   // the flag lands.
-  onConfigLoadedChanged: if (configLoaded) { syncGroupLook(); syncPopup(); syncBlur(); syncTransparency() }
+  onConfigLoadedChanged: if (configLoaded) { optSyncRetry.rounds = 0; syncGroupLook(); syncPopup(); syncBlur(); syncTransparency() }
 
   onConfigChanged: {
     if (!root.ipcOwner) return
+    optSyncRetry.rounds = 0
     syncBins()
     syncBridges()
     syncGroupLook()
@@ -325,6 +327,7 @@ Item {
           + ',col={active="rgba(00000000)",inactive="rgba(00000000)",locked_active="rgba(00000000)",locked_inactive="rgba(00000000)"}}}})'
       }
       root.groupLookApplied = true
+      root.groupLookRestorePending = false
     } else {
       if (!root.groupLookApplied) return
       var s = root.groupLookSaved
@@ -343,7 +346,10 @@ Item {
           + ',col={active="' + s["col.active"] + '",inactive="' + s["col.inactive"]
           + '",locked_active="' + s["col.locked_active"] + '",locked_inactive="' + s["col.locked_inactive"] + '"}}}})'
       }
-      root.groupLookApplied = false
+      // Mark the restore in-flight instead of clearing groupLookApplied now:
+      // if the write times out, the flag must keep saying "applied" so the
+      // retry (and any later disable) still attempts the restore.
+      root.groupLookRestorePending = true
     }
     groupLookProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "eval", lua]
     groupLookProc.running = false
@@ -1347,24 +1353,51 @@ Item {
     }
   }
 
+  // The option-write procs above can hit their `timeout` cap while the eval
+  // channel is congested — without a retry the miss is permanent until the
+  // next config change. A bounded deferred re-sync converges on the latest
+  // config; each config change resets the retry budget.
+  Timer {
+    id: optSyncRetry
+    interval: 1200
+    repeat: false
+    property int rounds: 0
+    onTriggered: {
+      if (rounds >= 4) return
+      rounds++
+      root.syncGroupLook(); root.syncPopup(); root.syncBlur(); root.syncTransparency(); root.syncCollapseSize()
+    }
+  }
+
   Process {
     id: groupLookProc
+    onExited: function(code) {
+      if (code !== 0) { optSyncRetry.restart(); return }
+      if (root && !root.destroyed && root.groupLookRestorePending) {
+        root.groupLookRestorePending = false
+        root.groupLookApplied = false
+      }
+    }
   }
 
   Process {
     id: popColorProc
+    onExited: function(code) { if (code !== 0) optSyncRetry.restart() }
   }
 
   Process {
     id: blurSyncProc
+    onExited: function(code) { if (code !== 0) optSyncRetry.restart() }
   }
 
   Process {
     id: transparencySyncProc
+    onExited: function(code) { if (code !== 0) optSyncRetry.restart() }
   }
 
   Process {
     id: collapseProc
+    onExited: function(code) { if (code !== 0) optSyncRetry.restart() }
   }
 
   Process {
@@ -1377,23 +1410,25 @@ Item {
   // the rgba(rrggbbaa) form hl.config accepts.
   Process {
     id: groupLookProbeProc
-    command: ["/usr/bin/bash", "-c",
-      'python3 -c "import json,subprocess' +
-      ';o={}' +
-      ';ks=[\\\"enabled\\\",\\\"stacked\\\",\\\"render_titles\\\",\\\"gradients\\\",\\\"keep_upper_gap\\\"]' +
-      ';ki=[\\\"height\\\",\\\"indicator_height\\\",\\\"indicator_gap\\\",\\\"gaps_out\\\"]' +
-      ';kc=[\\\"col.active\\\",\\\"col.inactive\\\",\\\"col.locked_active\\\",\\\"col.locked_inactive\\\"]' +
-      ';g=lambda k:json.loads(subprocess.check_output([\\\"hyprctl\\\",\\\"getoption\\\",\\\"group:groupbar:\\\"+k,\\\"-j\\\"]))' +
-      ';o.update({k:g(k)[\\\"bool\\\"] for k in ks})' +
-      ';o.update({k:g(k)[\\\"int\\\"] for k in ki})' +
-      ';c=lambda d:(lambda h:\\\"rgba(\\\"+h[2:8]+h[0:2]+\\\")\\\")(d.get(\\\"gradient\\\",\\\"000000ff\\\").split()[0])' +
-      ';o.update({k:c(g(k)) for k in kc})' +
-      ';print(json.dumps(o))"']
+    // The captured options persist to a state file: a service restart while
+    // the overlay is applied would otherwise probe the suppressed values and
+    // "restore" them on disable, making the override permanent.
+    command: [root.timeoutBinary, "-k", "2", "5", "python3", root.pluginDir + "/grouplook-probe.py"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
         if (!root || root.destroyed) return
+        if (text.trim() === "__overlay__") {
+          root.groupLookApplied = true
+          return
+        }
         var saved = Model.parseJson(text, null)
+        if (saved && saved.__overlay) {
+          // The live options ARE the overlay (probed after a restart) — mark
+          // it applied so a later disable still restores to the defaults.
+          root.groupLookApplied = true
+          return
+        }
         if (!saved) return
         root.groupLookSaved = saved
         root.syncGroupLook()
@@ -1597,6 +1632,14 @@ Item {
       onStreamFinished: {
         if (!root || root.destroyed) return
         var result = Model.parseJson(text, null)
+        if (result && result.bail) {
+          // The apply never touched its target — unmark it so a real focus
+          // event for the same address queues a fresh apply instead of being
+          // deduped forever. Managed tracking stays untouched.
+          if (root.hyprAddress(String(result.address)) === root.lastHandledAddress)
+            root.lastHandledAddress = ""
+          return
+        }
         if (result && result.address) {
           root.managedAddress = result.managed ? String(result.address) : ""
           root.managedMode = String(result.managed || "")

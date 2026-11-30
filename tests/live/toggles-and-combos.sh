@@ -32,26 +32,47 @@ check_opt "floating ws → follow_mouse 0" input:follow_mouse 0
 json_set .includeFloating true; settle
 check_opt "includeFloating on floating ws → follow_mouse 1" input:follow_mouse 1
 # expansion of a floating window under includeFloating
-focus $ZEN; sleep 0.8
-hyprctl eval 'hl.dispatch(hl.dsp.window.bring_to_top({ window = "address:'"$ZEN"'" }))' >/dev/null 2>&1; sleep 0.5
-hyprctl eval "hl.dispatch(hl.dsp.cursor.move({ x = $(cx $ZEN) + $(cw $ZEN) // 2, y = $(cy $ZEN) + $(ch $ZEN) // 2 }))" >/dev/null 2>&1
-settle
-check_range "zen float expanded (width mult ≈ share)" "$(cw $ZEN)" 1100 1450
+FWANT=$(python3 -c "import json,subprocess
+c=json.load(open('/home/eb/.config/omarchy/focus-now.json'))
+m=c.get('widthMultiplier',0.85)
+e=(c.get('columns',{}).get('1') or {}).get('floating',{})
+m=e.get('widthMultiplier',m)
+ms=json.loads(subprocess.check_output(['hyprctl','-j','monitors']))
+wa=[round((x['width']-x['reserved'][0]-x['reserved'][2])/x['scale']) for x in ms if x.get('focused')][0]
+print(int(wa*m)-40, int(wa*m)+40)")
+read FLO FHI <<< "$FWANT"
+float_expand_check "zen float expanded (width mult ≈ share)" $ZEN $FLO $FHI
+# per-workspace floating share override (columns.1.floating.widthMultiplier)
+json_set .columns.1.floating.widthMultiplier 0.5; settle
+float_expand_check "zen float per-ws mult 0.5 (~768)" $ZEN 640 880
+json_set .columns.1.floating '{}'; settle
 json_set .includeFloating false; settle
 fn workspaceBase 1 dwindle; settle
 fn workspaceMode 1 columns; settle
 focus $DEVIN; settle
-check_range "devin expanded back on columns" "$(cw $DEVIN)" 1200 1450
+expand_check "devin expanded back on columns" $DEVIN 1200 1450
+
+section "multipliers (global)"
+json_set .widthMultiplier 0.5; settle
+expand_check "devin expansion ~0.5 share" $DEVIN 640 880
+check_range "siblings absorb the slack (~245)" "$(cw $ZEN)" 180 330
+json_set .widthMultiplier 0.95; settle
+expand_check "devin expansion ~0.95 share" $DEVIN 1200 1450
 
 section "enabled toggle"
 fn toggle; sleep 3; settle    # triggers hyprctl reload
 focus $ZEN; settle
-maxw=$(hyprctl -j clients | python3 -c "import json,sys;print(max((c['size'][0] for c in json.load(sys.stdin) if c['workspace']['id']==1), default=0))")
-check "no window stuck expanded while disabled" "$([ "$maxw" -gt 0 ] && [ "$maxw" -lt 1100 ] && echo 1 || echo 0)" 1
-check "zen not expanded while disabled" "$([ -n "$(cw $ZEN)" ] && [ "$(cw $ZEN)" -lt 1100 ] && echo 1 || echo 0)" 1
+# disable releases ws1's lua binding back to a real layout — poll for it
+ok=0
+for i in $(seq 1 30); do
+  tl=$(hyprctl -j workspaces | python3 -c "import json,sys;print(next(w['tiledLayout'] for w in json.load(sys.stdin) if w['id']==1))")
+  [ "$tl" != "lua:columns" ] && [ "$tl" != "lua:tree" ] && [ "$tl" != "lua:rows" ] && { ok=1; break; }
+  sleep 0.5
+done
+check "ws1 released to real layout while disabled" "$ok" 1
 fn toggle; sleep 3; settle
 focus $STEAM; settle
-check_range "steam expanded after re-enable" "$(cw $STEAM)" 1000 1450
+expand_check "steam expanded after re-enable" $STEAM 1000 1450
 b=$(lua_out "tostring(rawget(_G, 'focus_now_hover_bridge') ~= nil)")
 check "hover bridge alive after reloads" "$b" "true"
 focus $DEVIN; settle
@@ -69,9 +90,33 @@ json_set .popup.color '"#ee3333"'; settle
 
 section "groups"
 json_set .groups.enabled false; settle
-qs -p /usr/share/omarchy/shell ipc call focus-now ping >/dev/null 2>&1 && check "service alive after groups off" "1" "1"
+check_opt "groups off → render_titles restored" group:groupbar:render_titles 1
 json_set .groups.enabled true; settle
-check "service alive after groups on" "1" "1"
+check_opt "groups on → groupbar enabled" group:groupbar:enabled 1
+check_opt "groups on → render_titles hidden" group:groupbar:render_titles 0
+check_opt "groups on → indicator_height 0" group:groupbar:indicator_height 0
+json_set .groups.height 40; settle
+check_opt "groups height 40" group:groupbar:height 40
+json_set .groups.height 26; settle
+json_set .groups.orientation '"vertical"'; settle
+check_opt "groups vertical → stacked" group:groupbar:stacked 1
+json_set .groups.orientation '"horizontal"'; settle
+check_opt "groups horizontal → unstacked" group:groupbar:stacked 0
+json_set .groups.position '"left"'; settle
+check_opt "groups left → gradients off" group:groupbar:gradients 0
+json_set .groups.position '"top"'; settle
+check_opt "groups top → gradients on" group:groupbar:gradients 1
+json_set .groups.borderActive '"#00ff00"'; settle
+check_opt "groups borderActive applied" group:col:border_active "ff00ff00 0deg"
+json_set .groups.borderActive '"#f5c211"'; settle
+json_set .groups.borderInactive '"#112233"'; settle
+check_opt "groups borderInactive applied" group:col:border_inactive "ff112233 0deg"
+json_set .groups.borderInactive '"#8a6d00"'; settle
+json_set .groups.height 60; settle
+check_opt "groups height clamps at 48" group:groupbar:height 48
+json_set .groups.height 5; settle
+check_opt "groups height clamps at 16" group:groupbar:height 16
+json_set .groups.height 26; settle
 
 ## ---------- Group 6: per-workspace ----------
 section "workspace mode cycles"
@@ -83,7 +128,7 @@ check_range "devin band full width" "$(cw $DEVIN)" 1450 1540
 fn workspaceMode 1 mix
 for i in $(seq 1 15); do [ "$(engine 1)" == "tree" ] && break; sleep 0.7; done
 check "ws1 engine tree (mix)" "$(engine 1)" "tree"
-check_range "devin expanded on tree" "$(cw $DEVIN)" 1200 1450
+expand_check "devin expanded on tree" $DEVIN 1200 1450
 fn workspaceMode 1 columns
 for i in $(seq 1 15); do [ "$(engine 1)" == "columns" ] && break; sleep 0.7; done
 check "ws1 engine columns" "$(engine 1)" "columns"
@@ -104,7 +149,16 @@ fn workspacePreset 1 true; settle
 tl=$(hyprctl -j workspaces | python3 -c "import json,sys;print(next(w['tiledLayout'] for w in json.load(sys.stdin) if w['id']==1))")
 check "preset on → lua:columns bound" "$tl" "lua:columns"
 focus $DEVIN; settle
-check_range "devin expanded after re-preset" "$(cw $DEVIN)" 1200 1450
+expand_check "devin expanded after re-preset" $DEVIN 1200 1450
+
+section "workspace base scrolling"
+fn workspaceBase 1 scrolling; settle
+tl=$(hyprctl -j workspaces | python3 -c "import json,sys;print(next(w['tiledLayout'] for w in json.load(sys.stdin) if w['id']==1))")
+check "base scrolling → scrolling layout" "$tl" "scrolling"
+fn workspaceBase 1 dwindle; settle
+fn workspaceMode 1 columns; settle
+focus $DEVIN; settle
+expand_check "expansion back after base cycle" $DEVIN 1200 1450
 
 ## ---------- Group 7: combinations ----------
 section "combo: blur+transparency"
@@ -115,7 +169,11 @@ fn blurSize 10; fn transparencyOpacity 80; settle
 
 section "combo: fullscreen+sticky multi-cover"
 fn fullscreen; fn stickyOn; settle
-focus $DEVIN; settle; focus $ZEN; settle; focus $NAUT; settle
+# covers land via a debounced apply — poll each instead of racing the queue
+for a in $DEVIN $ZEN $NAUT; do
+  focus $a
+  for i in $(seq 1 40); do [ "$(ctags $a | grep -c focus-now-fs)" == "1" ] && break; sleep 0.4; done
+done
 check "3 covers piled" "$(( $(ctags $DEVIN | grep -c focus-now-fs) + $(ctags $ZEN | grep -c focus-now-fs) + $(ctags $NAUT | grep -c focus-now-fs) ))" 3
 fn stickyOff; settle; focus $STEAM
 for i in $(seq 1 25); do
@@ -129,11 +187,11 @@ fn near; settle
 
 section "combo: noExpand + hoverOff (inert)"
 fn noExpand; json_set .hoverFocus false; settle
-focus $DEVIN; settle
-check "no expansion under off+off" "$([ -n "$(cw $DEVIN)" ] && [ "$(cw $DEVIN)" -lt 800 ] && echo 1 || echo 0)" 1
+focus $ZEN; settle
+check "no expansion under off+off" "$([ -n "$(cw $ZEN)" ] && [ "$(cw $ZEN)" -lt 800 ] && echo 1 || echo 0)" 1
 json_set .hoverFocus true; fn near; settle
 focus $DEVIN; settle
-check_range "expansion restored" "$(cw $DEVIN)" 1200 1450
+expand_check "expansion restored" $DEVIN 1200 1450
 
 section "combo: animateSpeed leaf + reload recovery"
 fn animateSpeed 300; settle
@@ -147,6 +205,6 @@ settle
 b=$(lua_out "tostring(rawget(_G, 'focus_now_hover_bridge') ~= nil)")
 check "hover bridge survived animSpeed-0 reload" "$b" "true"
 focus $DEVIN; settle
-check_range "expansion works after reload" "$(cw $DEVIN)" 1200 1450
+expand_check "expansion works after reload" $DEVIN 1200 1450
 
 summary

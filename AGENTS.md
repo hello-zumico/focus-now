@@ -371,3 +371,9 @@ detected and left alone.
   `omarchy-hyprland-window-pop` toggles float assuming pop-out targets are
   tiled and pop-back targets are floating; covering a window mid-cycle
   makes the toggle unfloat the cover and lands pin/+pop on a tiled window.
+- hover-release.js must only emit `hover` for the window Hyprland actually
+  focused on follow_mouse workspaces — the geometric pick is blind to xdg
+  popups and layer surfaces, so emitting a non-focused window under the
+  pointer steals focus (dismisses context menus, expands the wrong window).
+  Floating workspaces run with follow_mouse off; the geometric pick stays
+  the focus path there (mirroring the bridge's active_workspace_floats).

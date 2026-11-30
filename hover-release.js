@@ -1,4 +1,5 @@
 const { spawnSync } = require("node:child_process")
+const fs = require("node:fs")
 const path = require("node:path")
 const M = require(path.join(__dirname, "FocusNowModel.js"))
 
@@ -38,6 +39,31 @@ function expandedOnActiveWorkspace(clients, active) {
     else if (area === bestArea) tied = true
   }
   return tied || !best ? (active && active.address || "") : best
+}
+
+// Mirrors the bridge's active_workspace_floats(): floating workspaces run
+// with input.follow_mouse off, so the geometric pick is the only focus path
+// there. On normal workspaces Hyprland's follow_mouse already focuses the
+// real surface under the pointer — xdg popups and layer surfaces included —
+// so a geometric pick that isn't the focused window is a focus-steal under
+// an open menu, not a hover.
+function workspaceFloats(clients, active) {
+  const ws = active && active.workspaceId
+  if (ws === undefined || ws === null) return false
+  for (const address of Object.keys(clients)) {
+    const window = clients[address]
+    if (window && String(window.workspaceId) === String(ws) &&
+        (window.tags || []).includes("omarchy-floating-workspace")) return true
+  }
+  const dir = (process.env.XDG_STATE_HOME || (process.env.HOME || "") + "/.local/state") +
+    "/omarchy/workspace-layouts"
+  try {
+    if (/mode\s*=\s*"floating"/.test(fs.readFileSync(dir + "/" + String(ws) + ".lua", "utf8"))) return true
+  } catch (_) {}
+  try {
+    if (/default\s*=\s*"floating"/.test(fs.readFileSync(dir + "/default.lua", "utf8"))) return true
+  } catch (_) {}
+  return false
 }
 
 function tick() {
@@ -82,8 +108,13 @@ function tick() {
   })
   if (over.length) {
     outsideSince = 0
-    const address = active && over.includes(active.address) ? active.address : over[0]
-    if (released || (moved && address !== hoveredAddress)) {
+    // Only the focused window's hover is honest when follow_mouse runs:
+    // anything else under the pointer (a context menu spilling over a
+    // neighbor, the bar over a window edge) is a non-window surface the
+    // geometric pick would focus and expand on.
+    const address = active && over.includes(active.address) ? active.address
+      : (workspaceFloats(clients, active) ? over[0] : "")
+    if (address && (released || (moved && address !== hoveredAddress))) {
       released = false
       hoveredAddress = address
       emit({ release: false, hover: true, address })

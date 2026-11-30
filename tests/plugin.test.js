@@ -252,7 +252,9 @@ test("successful layout switches refresh actual focus after the transition hold"
   const source = read("Service.qml")
   const start = source.indexOf("    id: workspaceRuleProc")
   const timerStart = source.indexOf("    id: transitionExpandTimer", start)
-  assert.ok(source.slice(start, timerStart).includes("if (code === 0) transitionExpandTimer.restart()"))
+  const ruleProcBody = source.slice(start, timerStart)
+  assert.ok(ruleProcBody.includes("transitionExpandTimer.restart()"))
+  assert.ok(ruleProcBody.includes("workspaceIconTimer.restart()"))
   const timerEnd = source.indexOf("\n  }", timerStart)
   const timer = source.slice(timerStart, timerEnd)
   assert.ok(timer.includes("root.expandHoldUntil - Date.now() + 50"))
@@ -301,12 +303,12 @@ test("scrolling viewport gaps do not cancel a pending hover expansion", () => {
   assert.equal(root.pendingAddress, "right")
 })
 
-test("hover monitor reports direct window crossings even when focus stays behind", () => {
+test("hover monitor suppresses crossings focus never took (popup-safe), but reports them on floating workspaces", () => {
   let x = 10, poll
   const output = []
   const clients = {
-    left: { address: "left", workspaceId: 1, x: 0, y: 0, w: 100, h: 100 },
-    right: { address: "right", workspaceId: 1, x: 100, y: 0, w: 100, h: 100 }
+    left: { address: "left", workspaceId: 1, x: 0, y: 0, w: 100, h: 100, tags: [] },
+    right: { address: "right", workspaceId: 1, x: 100, y: 0, w: 100, h: 100, tags: [] }
   }
   const model = {
     parseJson: JSON.parse, parseClients: () => clients, parseActiveWindow: JSON.parse,
@@ -317,12 +319,26 @@ test("hover monitor reports direct window crossings even when focus stays behind
       cursorpos: { x, y: 10 }, clients: [],
       activewindow: clients.left, monitors: [{ activeWorkspace: { id: 1 } }]
     }[args[1]]) })
-  } : name === "node:path" ? { join: () => "model" } : model
+  } : name === "node:path" ? { join: () => "model" } :
+    name === "node:fs" ? { readFileSync: () => { throw new Error("none") } } : model
   new Function("require", "process", "setInterval", "__dirname", read("hover-release.js"))(
-    requireMock, { argv: [], stdout: { write: text => output.push(JSON.parse(text)) } },
+    requireMock, { argv: [], env: {}, stdout: { write: text => output.push(JSON.parse(text)) } },
     callback => { poll = callback }, "."
   )
+  // The startup tick books the focused window's hover (pointer still on it).
+  assert.equal(output.length, 1)
+  assert.equal(output[0].address, "left")
+  // Pointer geometrically inside `right` while `left` stays focused — the
+  // signature of a context menu spilling over a neighbor. On a follow_mouse
+  // workspace the compositor keeps the real surface focused, so no emit
+  // must fire for `right`.
   x = 150
+  poll()
+  assert.equal(output.length, 1)
+  // Floating workspaces run without follow_mouse — the geometric pick is
+  // the only focus path, so the crossing still emits.
+  clients.left.tags = ["omarchy-floating-workspace"]
+  x = 160
   poll()
   assert.equal(output.at(-1).address, "right")
   assert.equal(output.at(-1).hover, true)

@@ -89,5 +89,7 @@
   "group.borderActive.hint": "Hex colors like #f5c211 or #f5c211cc.",
   "group.borderInactive": "Border unfocused",
   "backup.export.hint": "Save all settings to a JSON file",
-  "backup.import.hint": "Replace all settings from a JSON file"
+  "backup.import.hint": "Replace all settings from a JSON file",
+  "backup.export": "Export",
+  "backup.import": "Import"
 }

@@ -143,22 +143,24 @@ Panel {
           Row {
             id: heroActions
             anchors.right: heroSwitch.left
-            anchors.rightMargin: Style.space(8)
+            anchors.rightMargin: Style.space(10)
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(4)
+            spacing: Style.space(6)
 
-            PanelActionButton {
-              iconText: "󰕒"
+            Button {
+              text: strings.t("backup.export")
               tooltipText: strings.t("backup.export.hint")
               foreground: root.bar.foreground
+              accent: Commons.Color.accent
               fontFamily: root.bar.fontFamily
               anchors.verticalCenter: parent.verticalCenter
               onClicked: if (root.service) root.service.exportDialog()
             }
-            PanelActionButton {
-              iconText: "󰕏"
+            Button {
+              text: strings.t("backup.import")
               tooltipText: strings.t("backup.import.hint")
               foreground: root.bar.foreground
+              accent: Commons.Color.accent
               fontFamily: root.bar.fontFamily
               anchors.verticalCenter: parent.verticalCenter
               onClicked: if (root.service) root.service.importDialog()

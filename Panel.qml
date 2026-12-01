@@ -148,15 +148,6 @@ Panel {
             spacing: Style.space(6)
 
             Button {
-              text: strings.t("backup.export")
-              tooltipText: strings.t("backup.export.hint")
-              foreground: root.bar.foreground
-              accent: Commons.Color.accent
-              fontFamily: root.bar.fontFamily
-              anchors.verticalCenter: parent.verticalCenter
-              onClicked: if (root.service) root.service.exportDialog()
-            }
-            Button {
               text: strings.t("backup.import")
               tooltipText: strings.t("backup.import.hint")
               foreground: root.bar.foreground
@@ -164,6 +155,15 @@ Panel {
               fontFamily: root.bar.fontFamily
               anchors.verticalCenter: parent.verticalCenter
               onClicked: if (root.service) root.service.importDialog()
+            }
+            Button {
+              text: strings.t("backup.export")
+              tooltipText: strings.t("backup.export.hint")
+              foreground: root.bar.foreground
+              accent: Commons.Color.accent
+              fontFamily: root.bar.fontFamily
+              anchors.verticalCenter: parent.verticalCenter
+              onClicked: if (root.service) root.service.exportDialog()
             }
           }
 

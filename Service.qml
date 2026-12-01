@@ -212,8 +212,10 @@ Item {
     return "importing: " + p
   }
 
+  // No timeout on the pickers: navigating directories and typing a name is
+  // normal multi-minute use; a bounded command kills the dialog mid-edit.
   function exportDialog() {
-    exportPickProc.command = [root.timeoutBinary, "-k", "2", "15", "/usr/bin/zenity",
+    exportPickProc.command = ["/usr/bin/zenity",
       "--file-selection", "--save", "--confirm-overwrite",
       "--filename=" + homeDirectory + "/focus-now-settings.json",
       "--title=Export Focus Now settings"]
@@ -221,7 +223,7 @@ Item {
     exportPickProc.running = true
   }
   function importDialog() {
-    importPickProc.command = [root.timeoutBinary, "-k", "2", "15", "/usr/bin/zenity",
+    importPickProc.command = ["/usr/bin/zenity",
       "--file-selection", "--filename=" + homeDirectory + "/",
       "--title=Import Focus Now settings"]
     importPickProc.running = false

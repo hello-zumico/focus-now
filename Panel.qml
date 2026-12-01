@@ -108,7 +108,7 @@ Panel {
             id: heroLabels
             anchors.left: heroIcon.right
             anchors.leftMargin: Style.space(14)
-            anchors.right: heroSwitch.left
+            anchors.right: heroActions.left
             anchors.rightMargin: Style.space(10)
             anchors.verticalCenter: parent.verticalCenter
             spacing: Style.space(2)
@@ -137,6 +137,31 @@ Panel {
               color: Qt.darker(root.bar.foreground, 1.4)
               font.pixelSize: Style.font.caption
               wrapMode: Text.WordWrap
+            }
+          }
+
+          Row {
+            id: heroActions
+            anchors.right: heroSwitch.left
+            anchors.rightMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(4)
+
+            PanelActionButton {
+              iconText: "󰕒"
+              tooltipText: strings.t("backup.export.hint")
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              anchors.verticalCenter: parent.verticalCenter
+              onClicked: if (root.service) root.service.exportDialog()
+            }
+            PanelActionButton {
+              iconText: "󰕏"
+              tooltipText: strings.t("backup.import.hint")
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              anchors.verticalCenter: parent.verticalCenter
+              onClicked: if (root.service) root.service.importDialog()
             }
           }
 
@@ -400,36 +425,6 @@ Panel {
             value: root.cfg.transparency.opacity + " %"
             onDecrease: if (root.service) root.service.stepTransparencyOpacity(-1)
             onIncrease: if (root.service) root.service.stepTransparencyOpacity(1)
-          }
-
-          PanelSeparator { foreground: root.bar.foreground }
-
-          PanelSectionHeader {
-            text: strings.t("section.backup")
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-          }
-
-          Row {
-            spacing: Style.space(8)
-
-            Button {
-              text: strings.t("backup.export")
-              tooltipText: strings.t("backup.export.hint")
-              foreground: root.bar.foreground
-              accent: Commons.Color.accent
-              fontFamily: root.bar.fontFamily
-              onClicked: if (root.service) root.service.exportDialog()
-            }
-
-            Button {
-              text: strings.t("backup.import")
-              tooltipText: strings.t("backup.import.hint")
-              foreground: root.bar.foreground
-              accent: Commons.Color.accent
-              fontFamily: root.bar.fontFamily
-              onClicked: if (root.service) root.service.importDialog()
-            }
           }
           }
         }

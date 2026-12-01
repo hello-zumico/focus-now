@@ -476,7 +476,8 @@ test("all public IPC controls map to normalized service settings", () => {
     "heightUp", "heightDown", "refresh",
     "collapseSize", "collapseSizeUp", "collapseSizeDown",
     "hoverDelay", "hoverDelayUp", "hoverDelayDown",
-    "fullscreenDelay", "fullscreenDelayUp", "fullscreenDelayDown"
+    "fullscreenDelay", "fullscreenDelayUp", "fullscreenDelayDown",
+    "exportSettings", "importSettings", "exportDialog", "importDialog"
   ]) {
     assert.match(ipc, new RegExp(`function ${method}\\(`))
   }
@@ -495,4 +496,81 @@ test("panel strings all exist in the packaged locale", () => {
 
   assert.ok(keys.length >= 15)
   for (const key of keys) assert.ok(Object.hasOwn(locale, key), `missing locale key ${key}`)
+})
+
+const _require = (await import("node:module")).createRequire(import.meta.url)
+
+function importHarness() {
+  const source = read("Service.qml")
+  const signature = "  function applyImportedConfig(source) {"
+  const start = source.indexOf(signature) + signature.length
+  const end = source.indexOf("\n  }\n", start)
+  return new Function("source", "root", "Model", "configFile", "notify", "reloadCompositor",
+    "rawConfig", "config",
+    source.slice(start, end)
+      .replace(/\broot\./g, "")
+      .replace(/\bconfigFile\b/g, "configFile"))
+}
+
+test("imported config replaces, never merges, the previous settings", () => {
+  const written = []
+  const notices = []
+  const root = {
+    rawConfig: { staleKey: "old", columns: { "9": { enabled: true } } },
+    config: { enabled: true },
+    notify: (t, b) => notices.push(b),
+    reloadCompositor: () => notices.push("reload"),
+  }
+  const configFile = { setText: t => written.push(t) }
+  const M = _require("../FocusNowModel.js")
+  const fn = importHarness()
+  const doc = { enabled: true, expandMode: "near", futureOption: { x: 1 } }
+  const ok = fn(JSON.stringify(doc), root, M, configFile, (t, b) => root.notify(t, b), () => root.reloadCompositor(), root.rawConfig, root.config)
+  assert.equal(ok, true)
+  const out = JSON.parse(written[0])
+  assert.equal(out.staleKey, undefined, "stale keys from old config must not leak into the import")
+  assert.equal(out.columns && out.columns["9"], undefined, "workspace presets absent from the import are dropped")
+  assert.equal(out.futureOption.x, 1, "unknown keys in the import are preserved")
+  assert.equal(out.expandMode, "near")
+  assert.ok(notices.includes("Settings imported"))
+})
+
+test("imported config reloads the compositor only when enabled flips", () => {
+  const written = []
+  let reloads = 0
+  const root = {
+    rawConfig: {},
+    config: { enabled: true },
+    notify: () => {},
+    reloadCompositor: () => reloads++,
+  }
+  const configFile = { setText: t => written.push(t) }
+  const M = _require("../FocusNowModel.js")
+  const fn = importHarness()
+  fn(JSON.stringify({ enabled: true }), root, M, configFile, (t, b) => root.notify(t, b), () => root.reloadCompositor(), root.rawConfig, root.config)
+  assert.equal(reloads, 0, "enabled unchanged — no reload")
+  root.config = { enabled: false }
+  fn(JSON.stringify({ enabled: true }), root, M, configFile, (t, b) => root.notify(t, b), () => root.reloadCompositor(), root.rawConfig, root.config)
+  assert.equal(reloads, 1, "enabled flip needs the lua module reload")
+})
+
+test("import rejects non-object JSON without touching the config file", () => {
+  const written = []
+  const notices = []
+  const root = {
+    rawConfig: { enabled: true },
+    config: { enabled: true },
+    notify: (t, b) => notices.push(b),
+    reloadCompositor: () => notices.push("reload"),
+  }
+  const configFile = { setText: t => written.push(t) }
+  const M = _require("../FocusNowModel.js")
+  const fn = importHarness()
+  for (const bad of ["[1,2]", "\"text\"", "42", "null", "{broken"]) {
+    written.length = 0
+    const ok = fn(bad, root, M, configFile, (t, b) => root.notify(t, b), () => root.reloadCompositor(), root.rawConfig, root.config)
+    assert.equal(ok, false, `should reject ${bad}`)
+    assert.equal(written.length, 0, `no write for ${bad}`)
+  }
+  assert.ok(notices.some(n => String(n).includes("Import failed")))
 })

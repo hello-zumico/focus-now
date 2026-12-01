@@ -41,6 +41,7 @@ Item {
   }
   property bool configLoaded: false
   property bool destroyed: false
+  property string exportPendingPath: ""
   property bool ipcOwner: false
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
   readonly property string serviceLockPath: runtimeDir + "/focus-now-" + Quickshell.processId + ".lock"
@@ -151,12 +152,80 @@ Item {
   // leaving workspaces on dormant lua layouts (no expansion, no binds). The
   // reload re-runs the module: enabled re-claims the layouts, disabled
   // releases them all back to file config and omarchy saved modes.
-  function setEnabled(value) {
-    saveConfig({ enabled: !!value })
-    if (!root.ipcOwner) return
+  function reloadCompositor() {
     enabledReloadProc.command = [root.timeoutBinary, "-k", "2", "3", root.hyprctlBinary, "reload"]
     enabledReloadProc.running = false
     enabledReloadProc.running = true
+  }
+  function setEnabled(value) {
+    saveConfig({ enabled: !!value })
+    if (!root.ipcOwner) return
+    reloadCompositor()
+  }
+
+  function notify(summary, body) {
+    notifyProc.command = [root.timeoutBinary, "-k", "2", "3", "/usr/bin/notify-send",
+      "-a", "Focus Now", String(summary), String(body)]
+    notifyProc.running = false
+    notifyProc.running = true
+  }
+
+  // Export copies the on-disk settings file verbatim — the snapshot a user
+  // restores or carries to another machine, unknown keys included.
+  function exportSettings(path) {
+    var p = String(path || "").trim()
+    if (!p) return "no path"
+    exportProc.command = [root.timeoutBinary, "-k", "2", "3", "/usr/bin/cp", "--", root.configPath, p]
+    root.exportPendingPath = p
+    exportProc.running = false
+    exportProc.running = true
+    return "exporting: " + p
+  }
+
+  // Import replaces the whole config (not a merge — stale keys from a
+  // previous schema or hand edit must not leak back in), normalizes like
+  // saveConfig, and reloads the compositor when `enabled` flipped since the
+  // lua module only reads it at load.
+  function applyImportedConfig(source) {
+    var doc = null
+    try { doc = JSON.parse(String(source || "")) } catch (e) { doc = null }
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+      notify("Focus Now", "Import failed: not a JSON object")
+      return false
+    }
+    var wasEnabled = !!(config && config.enabled)
+    var normalized = Model.normalizeConfig(doc)
+    rawConfig = doc
+    var out = Object.assign({}, doc, normalized)
+    delete out.bins
+    configFile.setText(JSON.stringify(out, null, 2) + "\n")
+    if (!!normalized.enabled !== wasEnabled) reloadCompositor()
+    notify("Focus Now", "Settings imported")
+    return true
+  }
+
+  function importSettings(path) {
+    var p = String(path || "").trim()
+    if (!p) return "no path"
+    importFile.path = p
+    importFile.reload()
+    return "importing: " + p
+  }
+
+  function exportDialog() {
+    exportPickProc.command = [root.timeoutBinary, "-k", "2", "15", "/usr/bin/zenity",
+      "--file-selection", "--save", "--confirm-overwrite",
+      "--filename=" + homeDirectory + "/focus-now-settings.json",
+      "--title=Export Focus Now settings"]
+    exportPickProc.running = false
+    exportPickProc.running = true
+  }
+  function importDialog() {
+    importPickProc.command = [root.timeoutBinary, "-k", "2", "15", "/usr/bin/zenity",
+      "--file-selection", "--filename=" + homeDirectory + "/",
+      "--title=Import Focus Now settings"]
+    importPickProc.running = false
+    importPickProc.running = true
   }
   function setHoverFocus(value) { saveConfig({ hoverFocus: !!value }) }
   function setStickyFullscreen(value) { saveConfig({ stickyFullscreen: !!value }) }
@@ -1143,6 +1212,61 @@ Item {
     }
   }
 
+  // Import source: reload() pulls the picked file, applyImportedConfig does
+  // the parse/replace/write.
+  FileView {
+    id: importFile
+    watchChanges: false
+    printErrors: false
+    onLoaded: {
+      if (!root || root.destroyed) return
+      var source = ""
+      try { source = text() || "" } catch (e) { source = "" }
+      root.applyImportedConfig(source)
+    }
+    onLoadFailed: {
+      if (!root || root.destroyed) return
+      root.notify("Focus Now", "Import failed: could not read " + String(path || ""))
+    }
+  }
+
+  Process {
+    id: exportProc
+    onExited: function(code) {
+      if (!root || root.destroyed) return
+      if (code === 0) root.notify("Focus Now", "Settings exported to " + root.exportPendingPath)
+      else root.notify("Focus Now", "Export failed: could not write " + root.exportPendingPath)
+    }
+  }
+
+  Process {
+    id: exportPickProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (!root || root.destroyed) return
+        var p = String(text || "").trim()
+        if (p) root.exportSettings(p)
+      }
+    }
+  }
+
+  Process {
+    id: importPickProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (!root || root.destroyed) return
+        var p = String(text || "").trim()
+        if (p) root.importSettings(p)
+      }
+    }
+  }
+
+  Process {
+    id: notifyProc
+  }
+
   Timer {
     id: debounce
     interval: root.configLoaded ? root.config.hoverDelay : 120
@@ -2025,6 +2149,10 @@ Item {
     function openVertical(name: string): string { root.setWorkspaceOpen(name, "vertical"); return "vertical" }
     function openHorizontal(name: string): string { root.setWorkspaceOpen(name, "horizontal"); return "horizontal" }
     function workspaces(): string { return JSON.stringify(root.workspaceRows) }
+    function exportSettings(path: string): string { return root.exportSettings(path) }
+    function importSettings(path: string): string { return root.importSettings(path) }
+    function exportDialog(): string { root.exportDialog(); return "dialog" }
+    function importDialog(): string { root.importDialog(); return "dialog" }
     function refresh(): string {
       if (root.lastHandledAddress) root.requestRefresh(root.lastHandledAddress)
       else snapshotProbe.running = true

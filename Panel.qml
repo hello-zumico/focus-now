@@ -401,6 +401,36 @@ Panel {
             onDecrease: if (root.service) root.service.stepTransparencyOpacity(-1)
             onIncrease: if (root.service) root.service.stepTransparencyOpacity(1)
           }
+
+          PanelSeparator { foreground: root.bar.foreground }
+
+          PanelSectionHeader {
+            text: strings.t("section.backup")
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+          }
+
+          Row {
+            spacing: Style.space(8)
+
+            Button {
+              text: strings.t("backup.export")
+              tooltipText: strings.t("backup.export.hint")
+              foreground: root.bar.foreground
+              accent: Commons.Color.accent
+              fontFamily: root.bar.fontFamily
+              onClicked: if (root.service) root.service.exportDialog()
+            }
+
+            Button {
+              text: strings.t("backup.import")
+              tooltipText: strings.t("backup.import.hint")
+              foreground: root.bar.foreground
+              accent: Commons.Color.accent
+              fontFamily: root.bar.fontFamily
+              onClicked: if (root.service) root.service.importDialog()
+            }
+          }
           }
         }
         }

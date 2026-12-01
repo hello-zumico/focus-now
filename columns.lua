@@ -2405,6 +2405,17 @@ register_management_binds()
 -- the hyprbars button), which tags the window with omarchy-minimized-from-N
 -- before moving it. Any other move there — a client's own xdg minimize
 -- request, a stray dispatch — gets bounced back to the workspace it left.
+-- Exception: while hyprdrive is loaded its dock owns the stash — it adopts
+-- every landing there (its own minimize flight AND stray client moves) and
+-- keeps them restorable from the dock, so bouncing just corrupts a
+-- mid-flight minimize (transparent window on top of the layout).
+local function hyprdrive_loaded()
+  for _, plugin in ipairs(hl.get_loaded_plugins and hl.get_loaded_plugins() or {}) do
+    if plugin.name == "hyprdrive" then return true end
+  end
+  return false
+end
+
 local fn_last_ws = {}
 local fn_opened_at = {}
 
@@ -2528,7 +2539,7 @@ hl.on("window.move_to_workspace", function(window, workspace)
       break
     end
   end
-  if tagged then return end
+  if tagged or hyprdrive_loaded() then return end
   hl.timer(function()
     local back = previous
     if not back or back == "" or back == "special:minimized" then

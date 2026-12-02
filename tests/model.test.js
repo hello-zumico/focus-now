@@ -391,3 +391,32 @@ fi
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("rotated monitors swap the pixel size before scaling", () => {
+  // transform 1 (90°) on a 1600x2560 panel at scale 2: the logical surface
+  // is 1280x800, not 800x1280 — the mode size must swap axes on odd
+  // transforms before the scale division.
+  const rotated = M.parseMonitors(JSON.stringify([
+    { id: 0, x: 0, y: 0, width: 1600, height: 2560, scale: 2, transform: 1, reserved: [0, 0, 0, 26], focused: true }
+  ]))
+  assert.equal(rotated[0].w, 1280)
+  assert.equal(rotated[0].h, 800)
+  assert.equal(rotated[0].wa.w, 1280)
+  assert.equal(rotated[0].wa.h, 800 - 26)
+  // Even transforms (0/2) and flipped-normal keep the native orientation.
+  for (const t of [0, 2, 4, 6]) {
+    const flat = M.parseMonitors(JSON.stringify([
+      { id: 0, x: 0, y: 0, width: 1600, height: 2560, scale: 2, transform: t, reserved: [0, 0, 0, 0], focused: true }
+    ]))
+    assert.equal(flat[0].w, 800, "transform " + t)
+    assert.equal(flat[0].h, 1280, "transform " + t)
+  }
+  // Odd transforms (90/270, flipped or not) all swap.
+  for (const t of [1, 3, 5, 7]) {
+    const side = M.parseMonitors(JSON.stringify([
+      { id: 0, x: 0, y: 0, width: 1600, height: 2560, scale: 2, transform: t, reserved: [0, 0, 0, 0], focused: true }
+    ]))
+    assert.equal(side[0].w, 1280, "transform " + t)
+    assert.equal(side[0].h, 800, "transform " + t)
+  }
+})

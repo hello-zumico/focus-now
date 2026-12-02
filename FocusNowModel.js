@@ -434,22 +434,29 @@ function monitorMeta(monitor) {
     y2: numberOr(reserved[3], 0)
   }
   // Monitor positions and reserved edges are in logical (post-scale) units;
-  // only the pixel size needs dividing.
+  // only the pixel size needs dividing. width/height are the panel mode —
+  // odd transforms (90°/270°, flipped or not) rotate the surface, so the
+  // size must swap axes before scaling or every work-area computation runs
+  // in the wrong orientation.
+  var transform = numberOr(monitor.transform, 0)
+  var rotated = transform % 2 === 1
+  var pixelW = numberOr(rotated ? monitor.height : monitor.width, 0)
+  var pixelH = numberOr(rotated ? monitor.width : monitor.height, 0)
   return {
     id: numberOr(monitor.id, -1),
     focused: !!monitor.focused,
     name: String(monitor.name || ""),
     x: numberOr(monitor.x, 0),
     y: numberOr(monitor.y, 0),
-    w: numberOr(monitor.width, 0) / scale,
-    h: numberOr(monitor.height, 0) / scale,
+    w: pixelW / scale,
+    h: pixelH / scale,
     activeWorkspace: String(monitor.activeWorkspace && monitor.activeWorkspace.name || ""),
     specialWorkspace: String(monitor.specialWorkspace && monitor.specialWorkspace.name || ""),
     wa: {
       x: numberOr(monitor.x, 0) + inset.x1,
       y: numberOr(monitor.y, 0) + inset.y1,
-      w: numberOr(monitor.width, 0) / scale - inset.x1 - inset.x2,
-      h: numberOr(monitor.height, 0) / scale - inset.y1 - inset.y2
+      w: pixelW / scale - inset.x1 - inset.x2,
+      h: pixelH / scale - inset.y1 - inset.y2
     }
   }
 }

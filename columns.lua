@@ -75,7 +75,16 @@ end
 local GC_SECONDS = 5
 local CONFIG_PATH = os.getenv("HOME") .. "/.config/omarchy/focus-now.json"
 local STATE_PATH = os.getenv("HOME") .. "/.local/state/focus-now-columns.txt"
-local closing_recently  -- forward-declared: defined with the close handlers
+-- Tracks windows in the close->destroy gap; see the close handlers below.
+local closing_addrs = {}
+
+local function closing_recently(addr)
+  local t = closing_addrs[addr]
+  if not t then return false end
+  if os.time() - t < 4 then return true end
+  closing_addrs[addr] = nil
+  return false
+end
 
 -- ws name -> {
 --   cols  = { {addr,...}, ... }   member addrs; absent-from-live kept as ghosts
@@ -2555,8 +2564,6 @@ end
 -- closing_addrs guards the gap: until the destroy recalc runs, the window
 -- is still in ctx.targets and the reconcile insert loops would re-add it.
 -- A vetoed close (in-app confirm dialog) re-enters once the stamp ages out.
-local closing_addrs = {}
-
 local function close_prune(window)
   if not (window and window.address) then return end
   local ok, addr = pcall(function() return window.address end)
@@ -2607,15 +2614,8 @@ local function validate_loaded_state()
   if dirty then save_state() end
 end
 
-validate_loaded_state()
+pcall(validate_loaded_state)
 
-closing_recently = function(addr)
-  local t = closing_addrs[addr]
-  if not t then return false end
-  if os.time() - t < 4 then return true end
-  closing_addrs[addr] = nil
-  return false
-end
 
 hl.on("window.move_to_workspace", function(window)
   if window and window.address then prune_everywhere(window.address) end

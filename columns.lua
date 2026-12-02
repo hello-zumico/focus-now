@@ -2471,6 +2471,14 @@ end
 local function unfloat_popup(address)
   local window = hl.get_window("address:" .. tostring(address))
   if not window or not window.floating then return end
+  -- A small float is a transient dialog — password prompts, auth agents,
+  -- pinentries. It can never be a meaningful tile participant (fixed small
+  -- size, nothing to expand into), and tiling it means every expansion
+  -- reflow physically shoves it around while hover focus yanks focus back
+  -- and forth. Big floats (portals, Steam) are the ones the unfloating is
+  -- for; small ones keep their float regardless of the toggle.
+  local size = window.size
+  if size and (size.x or 0) > 0 and (size.y or 0) > 0 and math.min(size.x, size.y) < 350 then return end
   local restore = rawget(_G, "focus_now_pop_restore")
   if restore and restore[address] then return end
   local ws = window.workspace

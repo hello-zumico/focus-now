@@ -1320,6 +1320,26 @@ Item {
   }
 
   Timer {
+    id: openSettleTimer
+    interval: 800
+    repeat: false
+    onTriggered: {
+      if (!root || root.destroyed || !root.ipcOwner) return
+      snapshotProbe.running = true
+    }
+  }
+
+  Timer {
+    id: openSettleLateTimer
+    interval: 2200
+    repeat: false
+    onTriggered: {
+      if (!root || root.destroyed || !root.ipcOwner) return
+      snapshotProbe.running = true
+    }
+  }
+
+  Timer {
     id: fullscreenReleaseDebounce
     interval: 120
     repeat: false
@@ -1374,9 +1394,12 @@ Item {
         }
         // Leaving fullscreen keeps the same window focused, so no activewindow
         // event fires and the shrunken window is never re-expanded. Probe the
-        // active window; the hold just armed above makes requestRefresh park
-        // it until the delay is over.
-        if (released) snapshotProbe.running = true
+        // active window on every settle, managed or not: the managed-release
+        // hold parks it until the delay is over, an unmanaged exit resumes
+        // expansion, and an apply landing on a still-fullscreen target bails
+        // harmlessly. The launch-time Electron fs flicker ends here too — the
+        // reprobe is what expands the window once the transient state clears.
+        snapshotProbe.running = true
       }
     }
   }
@@ -1973,6 +1996,19 @@ Item {
         }
         else if (floatAddress) root.requestRefresh(floatAddress)
         else snapshotProbe.running = true
+        return
+      }
+      // A new window's first apply races its own startup churn: Electron-class
+      // apps restore session geometry and flicker fullscreen across the first
+      // seconds (a transient fs reads as user-owned and the apply bails out of
+      // managed-mode handling entirely), and the tree insert can land after
+      // the focus-driven apply already emitted against a stale arrangement.
+      // The focus event covers the fast path; the settle probes re-apply
+      // whatever is active once startup churn ends — no-ops when the fast
+      // path already won, corrective when it emitted too early or not at all.
+      if (eventName === "openwindow") {
+        openSettleTimer.restart()
+        openSettleLateTimer.restart()
         return
       }
       // movewindow/swapwindow reorder the tree without touching focus — the

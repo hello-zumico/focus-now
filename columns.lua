@@ -75,6 +75,7 @@ end
 local GC_SECONDS = 5
 local CONFIG_PATH = os.getenv("HOME") .. "/.config/omarchy/focus-now.json"
 local STATE_PATH = os.getenv("HOME") .. "/.local/state/focus-now-columns.txt"
+local closing_recently  -- forward-declared: defined with the close handlers
 
 -- ws name -> {
 --   cols  = { {addr,...}, ... }   member addrs; absent-from-live kept as ghosts
@@ -673,7 +674,7 @@ local function reconcile(ctx, st, opts, stackOpen)
   -- switch preserves the slot count instead of stacking everything.
   local fresh = st.just_reset and (os.clock() - st.just_reset) < 2
   for _, addr in ipairs(order) do
-    if not registered[addr] then
+    if not registered[addr] and not closing_recently(addr) then
       if stackOpen and not fresh and #st.cols > 0 then
         local ci = focused_col(st, live, addr)
         table.insert(st.cols[ci or #st.cols], addr)
@@ -1449,7 +1450,7 @@ local function tree_reconcile(ctx, st, live)
   for _, t in ipairs(ctx.targets) do
     local w = t.window
     local a = w and w.address
-    if a and not inTree[a] and not w.floating then
+    if a and not inTree[a] and not w.floating and not closing_recently(a) then
       tree_insert(st, a, tree_focused(st, live, a))
       inTree[a] = true
       st.new_leaf_at = st.new_leaf_at or {}
@@ -2509,6 +2510,116 @@ end
 local function popup_tag_allowed()
   return opts_popup ~= nil and opts_popup.on_open == true
 end
+
+-- Prune a closed or moved-away window from every workspace structure at
+-- once. Destroy/move events are unambiguous — unlike the missing-member GC
+-- they need no second reconcile pass, so a slot cannot linger reserving
+-- its compartment on an idle workspace. That linger was visible as dead
+-- space: ghost leaves kept their collapse minimums in the resting tree and
+-- the focused window never grew into what they hoarded. The GC stays as
+-- the safety net for paths with no event (compositor bookkeeping loss).
+local function prune_everywhere(addr)
+  for _, st in pairs(S) do
+    if st.cols then
+      local newCols = {}
+      for _, col in ipairs(st.cols) do
+        local keep = {}
+        for _, a in ipairs(col) do
+          if a ~= addr then keep[#keep + 1] = a end
+        end
+        if #keep > 0 then newCols[#newCols + 1] = keep
+        elseif st.colW then st.colW[col_anchor(col)] = nil end
+      end
+      st.cols = newCols
+    end
+    if st.tree and tree_find(st.tree, addr) then tree_remove(st, addr) end
+    if st.h then st.h[addr] = nil end
+    if st.geom then st.geom[addr] = nil end
+    if st.sizes then st.sizes[addr] = nil end
+    if st.pseudo then st.pseudo[addr] = nil end
+    if st.missing then st.missing[addr] = nil end
+    if st.new_leaf_at then st.new_leaf_at[addr] = nil end
+  end
+  -- Structural mutation — serialize. Without this the close/move prune is
+  -- memory-only: the state file keeps the pre-close snapshot (renders do
+  -- not serialize), so the next hyprctl reload resurrects the ghost leaf
+  -- and it steals its collapse minimum again until the slow GC finds it.
+  save_state()
+end
+
+-- window.destroy is unusable for pruning: its payload is an expired
+-- HL.Window object whose every field access errors (verified live — the
+-- address is already gone). window.close fires while the object is still
+-- valid, window.kill covers force-kills. Both fire BEFORE the compositor
+-- tears the window down, so the prune lands ahead of the destroy recalc.
+-- closing_addrs guards the gap: until the destroy recalc runs, the window
+-- is still in ctx.targets and the reconcile insert loops would re-add it.
+-- A vetoed close (in-app confirm dialog) re-enters once the stamp ages out.
+local closing_addrs = {}
+
+local function close_prune(window)
+  if not (window and window.address) then return end
+  local ok, addr = pcall(function() return window.address end)
+  if not (ok and addr) then return end
+  closing_addrs[addr] = os.time()
+  prune_everywhere(addr)
+end
+
+hl.on("window.close", close_prune)
+hl.on("window.kill", close_prune)
+
+-- Validate the deserialized state against reality at load. hyprctl reload
+-- preserves addresses so live members survive; anything else — a ghost
+-- serialized before the close-prune fix, or every entry after a full
+-- compositor restart — is dropped here instead of stealing its collapse
+-- minimum for the multi-pass GC's slow fuse. Runs once at module end,
+-- after tree_remove/tree_leaves exist.
+local function validate_loaded_state()
+  local ok, wins = pcall(hl.get_windows)
+  if not ok or type(wins) ~= "table" then return end
+  local live = {}
+  for _, w in ipairs(wins) do
+    local a = w.address
+    if a then live[a] = true end
+  end
+  local dirty = false
+  for _, st in pairs(S) do
+    if st.cols then
+      local newCols = {}
+      for _, col in ipairs(st.cols) do
+        local keep = {}
+        for _, a in ipairs(col) do
+          if live[a] then keep[#keep + 1] = a else dirty = true end
+        end
+        if #keep > 0 then newCols[#newCols + 1] = keep end
+      end
+      st.cols = newCols
+    end
+    if st.tree then
+      for _, a in ipairs(tree_leaves(st.tree)) do
+        if not live[a] then tree_remove(st, a) dirty = true end
+      end
+    end
+    if st.geom then for a in pairs(st.geom) do if not live[a] then st.geom[a] = nil end end end
+    if st.h then for a in pairs(st.h) do if not live[a] then st.h[a] = nil end end end
+    if st.pseudo then for a in pairs(st.pseudo) do if not live[a] then st.pseudo[a] = nil end end end
+  end
+  if dirty then save_state() end
+end
+
+validate_loaded_state()
+
+closing_recently = function(addr)
+  local t = closing_addrs[addr]
+  if not t then return false end
+  if os.time() - t < 4 then return true end
+  closing_addrs[addr] = nil
+  return false
+end
+
+hl.on("window.move_to_workspace", function(window)
+  if window and window.address then prune_everywhere(window.address) end
+end)
 
 hl.on("window.open", function(window)
   if not (window and window.address) then return end

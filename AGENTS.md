@@ -85,6 +85,22 @@ Node ratios are never mutated by the overlay; they persist into the
 tree (serialized as `t` lines in the state file) so the resting
 arrangement survives `hyprctl reload`.
 
+Ghost-member pruning (closed/moved windows): `window.destroy` is a
+TRAP — its payload is an expired `HL.Window` object whose every field
+access errors (verified live: `tostring` prints `HL.Window(expired)`,
+`w.address` raises). Prune on `window.close`/`window.kill` instead —
+both fire with valid objects before teardown. `closing_addrs` (4s
+stamp) stops the reconcile insert loops from re-adding the window in
+the close→destroy gap while it still appears in ctx.targets; a vetoed
+close re-enters when the stamp ages out. `prune_everywhere` calls
+`save_state()` — renders do NOT serialize, so without it the prune is
+memory-only and the next reload resurrects the ghost from the stale
+file (it then steals its collapse minimum until the multi-pass GC's
+>5s two-render fuse completes, which idle workspaces never reach).
+`validate_loaded_state` runs once at module end and drops every
+serialized member that is not a live window — covers pre-fix ghosts
+and full compositor restarts (addresses never survive those).
+
 Deployment caveat: the service copies `columns.lua` from the plugin dir
 to `~/.config/hypr/focus-now-columns.lua` on start — edits to the
 generated file are overwritten. Edit `columns.lua` in the repo and copy

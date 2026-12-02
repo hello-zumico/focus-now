@@ -135,6 +135,7 @@ test("hover bridge failures retry within a bound and success restores installed 
 
 test("tree renders preserve the configured client floor through nested splits", () => {
   const source = read("columns.lua")
+  const seam = source.slice(source.indexOf("local function seam_config"), source.indexOf("local GC_SECONDS"))
   const helpers = source.includes("local function tree_minimum")
     ? source.slice(source.indexOf("local function tree_minimum"), source.indexOf("local function tree_req")) : ""
   const solve = source.slice(source.indexOf("local function tree_req"), source.indexOf("local function tree_grab"))
@@ -158,6 +159,7 @@ local function tree_find(n,a)
   if n.leaf then if n.leaf == a then return {leaf=n} end return end
   return tree_find(n.kids[1],a) or tree_find(n.kids[2],a)
 end
+${seam}
 ${helpers}
 ${solve}
 ${render}

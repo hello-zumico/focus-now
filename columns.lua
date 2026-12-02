@@ -43,6 +43,35 @@
 -- apply.js reads the "ws"/"col" lines as the authoritative slot structure.
 
 local SEAM, EDGE = 7, 2
+-- Cell padding compensates what the compositor insets from a place() box:
+-- the border on every side plus the full gaps_in on internal sides (area
+-- edges are already inset by gaps_out, so only the border is eaten there).
+-- SEAM/EDGE above are only fallbacks — the live config is read every render
+-- so custom gaps_in/border_size produce correct client sizes instead of
+-- drift. The compositor's own math: internal side inset = gaps_in per side,
+-- then the content box insets the border everywhere.
+local function seam_config()
+  local gaps, border = { left = SEAM - EDGE, right = SEAM - EDGE, top = SEAM - EDGE, bottom = SEAM - EDGE }, EDGE
+  if hl and hl.get_config then
+    local g = hl.get_config("general.gaps_in")
+    if type(g) == "table" then
+      gaps = g
+    elseif type(g) == "number" then
+      gaps = { left = g, right = g, top = g, bottom = g }
+    end
+    border = tonumber(hl.get_config("general.border_size")) or border
+  end
+  return gaps, border
+end
+
+-- Per-side pads for one axis: before/after are the internal pads on the
+-- axis's negative/positive side, edge is the pad at the area edge.
+local function axis_pads(gaps, border, horizontal)
+  local gb = horizontal and (gaps.left or 0) or (gaps.top or 0)
+  local ga = horizontal and (gaps.right or 0) or (gaps.bottom or 0)
+  return { before = border + gb, after = border + ga, edge = border }
+end
+
 local GC_SECONDS = 5
 local CONFIG_PATH = os.getenv("HOME") .. "/.config/omarchy/focus-now.json"
 local STATE_PATH = os.getenv("HOME") .. "/.local/state/focus-now-columns.txt"
@@ -665,10 +694,13 @@ local function is_flex(v) return (v or 0) <= 0 end
 -- from the client's distance to the area edge so arbitrary rects can be
 -- rendered exactly.
 local function place_cell(t, r, area, a)
-  local padL = math.max(0, math.min(SEAM, r.x - area.x))
-  local padR = math.max(0, math.min(SEAM, area.x + area.w - (r.x + r.w)))
-  local padT = math.max(0, math.min(SEAM, r.y - area.y))
-  local padB = math.max(0, math.min(SEAM, area.y + area.h - (r.y + r.h)))
+  local gaps, border = seam_config()
+  local capX = border + math.max(gaps.left or 0, gaps.right or 0)
+  local capY = border + math.max(gaps.top or 0, gaps.bottom or 0)
+  local padL = math.max(0, math.min(capX, r.x - area.x))
+  local padR = math.max(0, math.min(capX, area.x + area.w - (r.x + r.w)))
+  local padT = math.max(0, math.min(capY, r.y - area.y))
+  local padB = math.max(0, math.min(capY, area.y + area.h - (r.y + r.h)))
   local x, y = r.x - padL, r.y - padT
   local w, h = r.w + padL + padR, r.h + padT + padB
   -- Skip re-placing an identical rect: a second render for the same
@@ -805,8 +837,11 @@ local function flat_spec(name, outer)
       for i, vcol in ipairs(cols) do
         if vcol.idx == fci then fvi = i break end
       end
-      local inner = 2 * SEAM * (n - 1)
-      local avail = (horizontal and area.w or area.h) - 2 * EDGE - inner
+      local gapsNow, borderNow = seam_config()
+      local oPads = axis_pads(gapsNow, borderNow, horizontal)
+      local iPads = axis_pads(gapsNow, borderNow, not horizontal)
+      local inner = (oPads.before + oPads.after) * (n - 1)
+      local avail = (horizontal and area.w or area.h) - 2 * oPads.edge - inner
       local assigned = 0
       local widths = {}
       for i, vcol in ipairs(cols) do
@@ -891,16 +926,16 @@ local function flat_spec(name, outer)
       for i, vcol in ipairs(cols) do
         local cw = widths[i]
         st.rw[col_anchor(st.cols[vcol.idx])] = cw
-        local before = i == 1 and EDGE or SEAM
-        local after = i == n and EDGE or SEAM
+        local before = i == 1 and oPads.edge or oPads.before
+        local after = i == n and oPads.edge or oPads.after
         local bw = math.max(1, cw + before + after)
 
         -- stack member inner sizes. The contract applies on the inner axis
         -- in every slot: the most recently focused member takes the rest
         -- and the others sit at collapseSize or their explicit size.
         local m = #vcol.members
-        local vInner = 2 * SEAM * (m - 1)
-        local vAvail = (horizontal and area.h or area.w) - 2 * EDGE - vInner
+        local vInner = (iPads.before + iPads.after) * (m - 1)
+        local vAvail = (horizontal and area.h or area.w) - 2 * iPads.edge - vInner
         local heights = {}
         -- Every slot renders members on the same contract: the most recently
         -- focused member claims the leftover while the rest sit at their
@@ -970,8 +1005,8 @@ local function flat_spec(name, outer)
         for j, a in ipairs(vcol.members) do
           local ch = heights[j]
           st.rh[a] = ch
-          local top = j == 1 and EDGE or SEAM
-          local bottom = j == m and EDGE or SEAM
+          local top = j == 1 and iPads.edge or iPads.before
+          local bottom = j == m and iPads.edge or iPads.after
           local t = live[a]
           -- Raw contract cell (before strip insets) — geom overrides are
           -- clamped into it so a stale rect cannot escape or pop a
@@ -1439,11 +1474,7 @@ end
 local function tree_minimum(n, area, edges)
   edges = edges or { left = true, right = true, top = true, bottom = true }
   if n.leaf then
-    local gaps, border = { left = SEAM - EDGE, right = SEAM - EDGE, top = SEAM - EDGE, bottom = SEAM - EDGE }, EDGE
-    if hl and hl.get_config then
-      gaps = hl.get_config("general.gaps_in") or gaps
-      border = tonumber(hl.get_config("general.border_size")) or border
-    end
+    local gaps, border = seam_config()
     local left = border + (edges.left and 0 or (gaps.left or 0))
     local right = border + (edges.right and 0 or (gaps.right or 0))
     local top = border + (edges.top and 0 or (gaps.top or 0))
@@ -1573,8 +1604,11 @@ local function tree_leaf_place(st, t, a, box, area, geom, focused)
   local ps = st.pseudo and st.pseudo[a]
   if ps and ps.w > 0 and ps.h > 0 and ps.w >= collapse_floor() and ps.h >= collapse_floor() then
     -- Pseudo box: a fixed client size centered in the compartment.
-    local cw = math.min(ps.w, math.max(1, box.w - 2 * SEAM))
-    local ch = math.min(ps.h, math.max(1, box.h - 2 * SEAM))
+    local psGaps, psBorder = seam_config()
+    local psX = axis_pads(psGaps, psBorder, true)
+    local psY = axis_pads(psGaps, psBorder, false)
+    local cw = math.min(ps.w, math.max(1, box.w - psX.before - psX.after))
+    local ch = math.min(ps.h, math.max(1, box.h - psY.before - psY.after))
     tree_place_client(t, {
       x = box.x + math.floor((box.w - cw) / 2),
       y = box.y + math.floor((box.h - ch) / 2),

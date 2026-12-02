@@ -2111,10 +2111,29 @@ function applyExactDwindle(initialClients) {
 // column reaches the exact collapse floor in a single dispatch, with no
 // reordering possible. Columns are vertical stacks: windows sharing an
 // x-range form one column and get per-window client heights.
-// Gap constants matching columns.lua (SEAM between siblings, EDGE at the
-// work-area edge); the layout inflates client rects to cell boxes with these.
-const FLAT_EDGE = 2
-const FLAT_SEAM = 7
+// Cell padding must match columns.lua exactly: the border on every side
+// plus the full gaps_in on internal sides (area edges are already inset by
+// gaps_out, so only the border is eaten there). Read live so custom
+// gaps_in/border_size produce correct client sizes on any machine; the
+// omarchy defaults (gap 5, border 2) are only a fallback.
+function flatSeamConfig() {
+  const read = key => Model.parseJson(call(["getoption", key, "-j"]), null)
+  let gapsIn = { top: 5, right: 5, bottom: 5, left: 5 }
+  const g = read("general:gaps_in")
+  if (g && typeof g.css === "string") {
+    // CSS order: top right bottom left.
+    const parts = g.css.trim().split(/\s+/).map(Number)
+    if (parts.length >= 4 && parts.slice(0, 4).every(n => Number.isFinite(n))) {
+      gapsIn = { top: parts[0], right: parts[1], bottom: parts[2], left: parts[3] }
+    }
+  }
+  const b = read("general:border_size")
+  const border = b && Number.isFinite(Number(b.int)) ? Number(b.int) : 2
+  const axisPads = horizontal => horizontal
+    ? { before: border + gapsIn.left, after: border + gapsIn.right, edge: border }
+    : { before: border + gapsIn.top, after: border + gapsIn.bottom, edge: border }
+  return axisPads
+}
 
 function applyLuaColumns(initialClients, layout) {
   // layout:single_window_aspect_ratio pads a lone tiled window into a centered
@@ -2256,7 +2275,10 @@ function applyLuaColumns(initialClients, layout) {
   const oSpan = outer === "x" ? area.w : area.h
   const iStart = inner === "x" ? area.x : area.y
   const iSpan = inner === "x" ? area.w : area.h
-  const oPads = 2 * FLAT_EDGE + 2 * FLAT_SEAM * (n - 1)
+  const axisPads = flatSeamConfig()
+  const outerPads = axisPads(outer === "x")
+  const innerPads = axisPads(inner === "x")
+  const oPads = 2 * outerPads.edge + (outerPads.before + outerPads.after) * (n - 1)
   const sibMin = s => Math.max(1, Model.minWindowsSpan(s.windows, outer, collapse) + slotBar(s))
   const otherSum = slots.reduce((sum, s, i) =>
     i === focusedIndex ? sum : sum + sibMin(s), 0)
@@ -2282,14 +2304,14 @@ function applyLuaColumns(initialClients, layout) {
     const share = i === focusedIndex
       ? focusedShare
       : Math.max(1, Math.round(sibMin(slot) * oScale * sibGrow))
-    const before = i === 0 ? FLAT_EDGE : FLAT_SEAM
-    const after = i === n - 1 ? FLAT_EDGE : FLAT_SEAM
+    const before = i === 0 ? outerPads.edge : outerPads.before
+    const after = i === n - 1 ? outerPads.edge : outerPads.after
     const pos = cursor + before
     cursor += before + share + after
 
     const members = slot.windows.slice().sort((a, b) => ilo(a) - ilo(b) || a.address.localeCompare(b.address))
     const m = members.length
-    const iPads = 2 * FLAT_EDGE + 2 * FLAT_SEAM * (m - 1)
+    const iPads = 2 * innerPads.edge + (innerPads.before + innerPads.after) * (m - 1)
     const iAvail = Math.max(1, iSpan - iPads)
     const slotFocused = i === focusedIndex
     const others = members.filter(w => w.address !== requestedAddress).length
@@ -2318,8 +2340,8 @@ function applyLuaColumns(initialClients, layout) {
         const curSum = members.reduce((sum, mm) => sum + Math.max(1, ihi(mm) - ilo(mm)), 0)
         size = Math.max(1, Math.round(iAvail * Math.max(1, ihi(w) - ilo(w)) / curSum)) + memberBar(w)
       }
-      const ibefore = j === 0 ? FLAT_EDGE : FLAT_SEAM
-      const iafter = j === m - 1 ? FLAT_EDGE : FLAT_SEAM
+      const ibefore = j === 0 ? innerPads.edge : innerPads.before
+      const iafter = j === m - 1 ? innerPads.edge : innerPads.after
       const r = {}
       if (outer === "x") { r.x = pos; r.w = share } else { r.y = pos; r.h = share }
       if (inner === "x") { r.x = icursor + ibefore; r.w = size } else { r.y = icursor + ibefore; r.h = size }

@@ -703,6 +703,38 @@ local function is_flex(v) return (v or 0) <= 0 end
 -- EDGE at the area edge and SEAM between siblings. The padding is recovered
 -- from the client's distance to the area edge so arbitrary rects can be
 -- rendered exactly.
+-- Shrink-refusal detection. Some clients (Steam's CEF popups, fixed-size
+-- dialogs) actively resize themselves back after every configure — they can
+-- never render at the collapsed cell, and every render re-asserts a fight
+-- the client wins while it sprawls across the layout. A terminal snapping
+-- to character cells is NOT this: it never exceeds its target. When the
+-- committed size persistently exceeds the committed target (>24px on either
+-- axis, target stable, 4s sustained) the window is not a tileable citizen —
+-- float it; the reconcile paths drop floating windows from the structure,
+-- and it lives on as a normal floating window exactly as if omarchy's own
+-- float rule had won. Timestamps, not render counts: render bursts during
+-- focus churn must not compress the grace window.
+local refuse_since = {}
+
+local function note_shrink_refusal(a, t, clientW, clientH)
+  if type(a) ~= "string" or not a:match("^0x") then return end
+  local ws = t.window and t.window.size
+  if not (ws and ws.x and ws.y) then return end
+  if ws.x > clientW + 24 or ws.y > clientH + 24 then
+    refuse_since[a] = refuse_since[a] or os.time()
+    if os.time() - refuse_since[a] >= 4 then
+      refuse_since[a] = nil
+      hl.dispatch(hl.dsp.window.float({ window = "address:" .. a, action = "on" }))
+    end
+  else
+    refuse_since[a] = nil
+  end
+end
+
+local function clear_shrink_refusal(a)
+  refuse_since[a] = nil
+end
+
 local function place_cell(t, r, area, a)
   local gaps, border = seam_config()
   local capX = border + math.max(gaps.left or 0, gaps.right or 0)
@@ -724,7 +756,13 @@ local function place_cell(t, r, area, a)
   local pl = placed_rects[k]
   if pl and pl.x == x and pl.y == y and pl.w == w and pl.h == h then
     local ws = t.window and t.window.size
-    if ws and ws.x == r.w and ws.y == r.h then return end
+    if ws and ws.x == r.w and ws.y == r.h then
+      clear_shrink_refusal(a)
+      return
+    end
+    note_shrink_refusal(a, t, r.w, r.h)
+  else
+    clear_shrink_refusal(a)
   end
   placed_rects[k] = { x = x, y = y, w = w, h = h }
   t:place({ x = x, y = y, w = w, h = h })
@@ -1552,7 +1590,13 @@ local function tree_place_client(t, r, box, area, a)
   local pl = placed_rects[a]
   if pl and pl.x == x and pl.y == y and pl.w == w and pl.h == h then
     local ws = t.window and t.window.size
-    if ws and ws.x == w - left - right and ws.y == h - top - bottom then return end
+    if ws and ws.x == w - left - right and ws.y == h - top - bottom then
+      clear_shrink_refusal(a)
+      return
+    end
+    note_shrink_refusal(a, t, w - left - right, h - top - bottom)
+  else
+    clear_shrink_refusal(a)
   end
   placed_rects[a] = { x = x, y = y, w = w, h = h }
   t:place({ x = x, y = y, w = w, h = h })
@@ -2495,7 +2539,7 @@ local function unfloat_popup(address)
   if ws and ws.name and ws.name:match("^special:") then return end
   local has_popup = false
   for _, tag in ipairs(window.tags or {}) do
-    if tag == "omarchy-floating-workspace" or tag == "pop" then return end
+    if tag == "omarchy-floating-workspace" or tag == "pop" or tag == "floating-window" then return end
     if tag == "popup" then has_popup = true end
   end
   if has_popup then

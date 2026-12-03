@@ -716,23 +716,87 @@ local function is_flex(v) return (v or 0) <= 0 end
 -- focus churn must not compress the grace window.
 local refuse_since = {}
 
-local function note_shrink_refusal(a, t, clientW, clientH)
-  if type(a) ~= "string" or not a:match("^0x") then return end
-  local ws = t.window and t.window.size
-  if not (ws and ws.x and ws.y) then return end
-  if ws.x > clientW + 24 or ws.y > clientH + 24 then
-    refuse_since[a] = refuse_since[a] or os.time()
-    if os.time() - refuse_since[a] >= 4 then
-      refuse_since[a] = nil
-      hl.dispatch(hl.dsp.window.float({ window = "address:" .. a, action = "on" }))
+-- First-seen client size, captured before our first placement resizes it.
+-- When a shrink-refuser floats, its current size is whatever damage the
+-- tiled squeeze left (a collapsed sliver, or an xwayland-scale artifact
+-- bigger than the screen) — the natural size is the only sane restore.
+natural_sizes = natural_sizes or {}
+
+-- Float a shrink-refuser as a reasonable dialog: natural size capped inside
+-- the workarea with margins, centered. Without this the window floats in
+-- whatever corrupted geometry the tiled fight left behind (a collapsed
+-- sliver, or an xwayland-scale artifact bigger than the screen).
+local function float_refuser(a, area)
+  refuse_since[a] = nil
+  hl.dispatch(hl.dsp.window.float({ window = "address:" .. a, action = "on" }))
+  -- Drop the leaf immediately: waiting for the reconcile means waiting for
+  -- a structural recalculate that idle workspaces never get, and the ghost
+  -- keeps its collapse minimum the whole time. prune_everywhere serializes.
+  if prune_everywhere then prune_everywhere(a) end
+  if area then
+    local nat = natural_sizes[a]
+    local w = math.min(nat and nat.x or math.floor(area.w * 0.5), math.max(200, area.w - 48))
+    local h = math.min(nat and nat.y or math.floor(area.h * 0.6), math.max(200, area.h - 48))
+    -- The recorded natural size can itself be corrupted when the window was
+    -- already tiled at module load: refuse anything that cannot fit.
+    if nat and (nat.x > area.w or nat.y > area.h) then
+      w = math.max(200, math.floor(area.w * 0.55))
+      h = math.max(200, math.floor(area.h * 0.75))
     end
-  else
-    refuse_since[a] = nil
+    local x = area.x + math.floor((area.w - w) / 2)
+    local y = area.y + math.floor((area.h - h) / 2)
+    hl.dispatch(hl.dsp.window.resize({ window = "address:" .. a, x = w, y = h, relative = false }))
+    hl.dispatch(hl.dsp.window.move({ window = "address:" .. a, x = x, y = y, relative = false }))
   end
 end
 
 local function clear_shrink_refusal(a)
   refuse_since[a] = nil
+end
+
+-- Self-rescheduling conformance watchdog: compares each placed leaf's live
+-- client size against the target we last committed. >24px excess on either
+-- axis for 4s sustained floats the window — some clients (Steam's CEF
+-- popups) ignore tiled configures entirely and physically cannot render at
+-- the collapsed cell. Timestamps, not ticks: a stalled timer must not
+-- compress the grace. Windows that vanished or floated already drop out.
+shrink_watchdog_generation = (shrink_watchdog_generation or 0) + 1
+
+local function shrink_watchdog()
+  -- Reschedule before anything that can error: an exception mid-tick must
+  -- never kill the chain.
+  local generation = shrink_watchdog_generation
+  hl.timer(function()
+    if shrink_watchdog_generation == generation then shrink_watchdog() end
+  end, { timeout = 1000, type = "oneshot" })
+  local tick_ok, tick_err = pcall(function()
+  local live = {}
+  for _, w in ipairs(hl.get_windows()) do
+    if w.address then live[tostring(w.address)] = w end
+  end
+  for a, pl in pairs(placed_rects or {}) do
+    if type(a) == "string" and a:match("^0x") and pl.cw then
+      local w = live[a]
+      local ws = w and w.size
+      if not w or w.floating then
+        refuse_since[a] = nil
+      elseif ws and ws.x and (ws.x > pl.cw + 24 or ws.y > pl.ch + 24) then
+        refuse_since[a] = refuse_since[a] or os.time()
+        if os.time() - refuse_since[a] >= 4 then
+          float_refuser(a, pl.area)
+        end
+      else
+        refuse_since[a] = nil
+      end
+    end
+  end
+  end)
+end
+do
+  local generation = shrink_watchdog_generation
+  hl.timer(function()
+    if shrink_watchdog_generation == generation then shrink_watchdog() end
+  end, { timeout = 1000, type = "oneshot" })
 end
 
 local function place_cell(t, r, area, a)
@@ -753,18 +817,16 @@ local function place_cell(t, r, area, a)
   -- the rect we last committed, the cache is stale and we re-place.
   placed_rects = placed_rects or {}
   local k = a or tostring(t)
+  if a and not natural_sizes[a] then
+    local presize = t.window and t.window.size
+    if presize and presize.x and presize.x > 0 then natural_sizes[a] = { x = presize.x, y = presize.y } end
+  end
   local pl = placed_rects[k]
   if pl and pl.x == x and pl.y == y and pl.w == w and pl.h == h then
     local ws = t.window and t.window.size
-    if ws and ws.x == r.w and ws.y == r.h then
-      clear_shrink_refusal(a)
-      return
-    end
-    note_shrink_refusal(a, t, r.w, r.h)
-  else
-    clear_shrink_refusal(a)
+    if ws and ws.x == r.w and ws.y == r.h then return end
   end
-  placed_rects[k] = { x = x, y = y, w = w, h = h }
+  placed_rects[k] = { x = x, y = y, w = w, h = h, cw = r.w, ch = r.h, area = area }
   t:place({ x = x, y = y, w = w, h = h })
 end
 
@@ -1473,8 +1535,26 @@ end
 local function tree_reconcile(ctx, st, live)
   local now = os.time()
   st.missing = st.missing or {}
+  -- Windows still in targets but floating are pruned INSTANTLY: the float
+  -- is a deliberate state change (pop-out, float rule, shrink-refusal), not
+  -- compositor teardown lag, and the GC fuse would never complete anyway —
+  -- recalculate only fires on structural change, so an idle workspace
+  -- leaves the floated leaf reserving its collapse minimum forever.
+  local floating_now = {}
+  for _, t in ipairs(ctx.targets) do
+    local w = t.window
+    if w and w.address and w.floating then floating_now[w.address] = true end
+  end
+  local pruned = false
   for _, a in ipairs(tree_leaves(st.tree)) do
-    if live[a] then
+    if floating_now[a] then
+      st.missing[a] = nil
+      st.geom[a] = nil
+      if st.sizes then st.sizes[a] = nil end
+      if st.pseudo then st.pseudo[a] = nil end
+      tree_remove(st, a)
+      pruned = true
+    elseif live[a] then
       st.missing[a] = nil
     else
       st.missing[a] = st.missing[a] or now
@@ -1484,9 +1564,11 @@ local function tree_reconcile(ctx, st, live)
         if st.sizes then st.sizes[a] = nil end
         if st.pseudo then st.pseudo[a] = nil end
         tree_remove(st, a)
+        pruned = true
       end
     end
   end
+  if pruned then save_state() end
   local inTree = {}
   for _, a in ipairs(tree_leaves(st.tree)) do inTree[a] = true end
   -- Stamp resting compartments before any insert: the split direction reads
@@ -1587,18 +1669,16 @@ local function tree_place_client(t, r, box, area, a)
   -- arrangement must not re-dispatch a resize to the app. Live size check
   -- re-asserts if the compositor drifted the client off our last commit.
   placed_rects = placed_rects or {}
+  if a and not natural_sizes[a] then
+    local presize = t.window and t.window.size
+    if presize and presize.x and presize.x > 0 then natural_sizes[a] = { x = presize.x, y = presize.y } end
+  end
   local pl = placed_rects[a]
   if pl and pl.x == x and pl.y == y and pl.w == w and pl.h == h then
     local ws = t.window and t.window.size
-    if ws and ws.x == w - left - right and ws.y == h - top - bottom then
-      clear_shrink_refusal(a)
-      return
-    end
-    note_shrink_refusal(a, t, w - left - right, h - top - bottom)
-  else
-    clear_shrink_refusal(a)
+    if ws and ws.x == w - left - right and ws.y == h - top - bottom then return end
   end
-  placed_rects[a] = { x = x, y = y, w = w, h = h }
+  placed_rects[a] = { x = x, y = y, w = w, h = h, cw = w - left - right, ch = h - top - bottom, area = area }
   t:place({ x = x, y = y, w = w, h = h })
 end
 
@@ -2571,7 +2651,7 @@ end
 -- space: ghost leaves kept their collapse minimums in the resting tree and
 -- the focused window never grew into what they hoarded. The GC stays as
 -- the safety net for paths with no event (compositor bookkeeping loss).
-local function prune_everywhere(addr)
+function prune_everywhere(addr)
   for _, st in pairs(S) do
     if st.cols then
       local newCols = {}
@@ -2613,6 +2693,7 @@ local function close_prune(window)
   local ok, addr = pcall(function() return window.address end)
   if not (ok and addr) then return end
   closing_addrs[addr] = os.time()
+  natural_sizes[addr] = nil
   prune_everywhere(addr)
 end
 

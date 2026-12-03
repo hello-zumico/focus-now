@@ -86,16 +86,28 @@ tree (serialized as `t` lines in the state file) so the resting
 arrangement survives `hyprctl reload`.
 
 Shrink-refusal floats (unshrinkable clients): some clients — Steam's
-CEF popups above all — ignore every configure the compositor sends and
-self-size/self-position via X11; they physically cannot render at the
-collapsed cell. `note_shrink_refusal` in both place paths watches the
-stable-target dedupe branch: committed size exceeding the committed
-target by >24px on either axis for 4s sustained floats the window (the
-reconcile paths drop floats from the structure). Timestamps, not render
-counts — focus-churn bursts must not compress the grace. Terminals
-snapping to character cells never exceed their target and are immune.
-This is deliberate UX, not a fallback: steam-main obeys configures and
-stays tiled+expanded while only the self-managing popups float.
+CEF popups above all — ignore every tiled configure the compositor
+sends (verified: tiled, Special Offers renders at 1412x1660 — exactly
+2x natural, an xwayland scaling artifact on top of total refusal —
+while floating, exact resize dispatches work fine). A self-rescheduling
+1s watchdog (`shrink_watchdog`) compares each placed leaf's live client
+size against the `cw`/`ch` target recorded in `placed_rects`; >24px
+excess on either axis for 4s sustained floats the window. Detection
+must NOT live in render paths: renders stall on idle workspaces and
+rect-churn resets the stamp on busy ones, so it only ever fired in
+post-reload duplicate bursts. The watchdog reschedules BEFORE its body
+and the body is pcalled — `hl.get_windows` hands out mid-teardown
+windows whose field access errors, and one error must never kill the
+chain (`float_refuser` nil-call ate the first version). `float_refuser`
+restores the window as a centered dialog (natural first-seen size
+capped inside the workarea, proportional fallback when the capture is
+corrupted) and calls `prune_everywhere` itself — waiting for the
+reconcile means waiting for a structural recalculate idle workspaces
+never get. For the same reason `tree_reconcile` prunes still-floating
+targets INSTANTLY rather than through the GC fuse. `prune_everywhere`
+is a module GLOBAL (no local) because `float_refuser` is defined ~1900
+lines before it — a local capture is impossible, global late binding
+resolves at call time.
 
 Ghost-member pruning (closed/moved windows): `window.destroy` is a
 TRAP — its payload is an expired `HL.Window` object whose every field

@@ -150,8 +150,7 @@ end}
 local function collapse_floor() return opts_collapse end
 local function sane_geom(g) return g end
 local function place_cell(t, box) t:place(box) end
-local function clear_shrink_refusal() end
-local function note_shrink_refusal() end
+natural_sizes = {}
 local function tree_leaves(n, out)
   out = out or {}
   if n.leaf then out[#out+1] = n.leaf else for _, k in ipairs(n.kids) do tree_leaves(k,out) end end

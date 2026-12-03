@@ -85,6 +85,18 @@ Node ratios are never mutated by the overlay; they persist into the
 tree (serialized as `t` lines in the state file) so the resting
 arrangement survives `hyprctl reload`.
 
+Shrink-refusal floats (unshrinkable clients): some clients — Steam's
+CEF popups above all — ignore every configure the compositor sends and
+self-size/self-position via X11; they physically cannot render at the
+collapsed cell. `note_shrink_refusal` in both place paths watches the
+stable-target dedupe branch: committed size exceeding the committed
+target by >24px on either axis for 4s sustained floats the window (the
+reconcile paths drop floats from the structure). Timestamps, not render
+counts — focus-churn bursts must not compress the grace. Terminals
+snapping to character cells never exceed their target and are immune.
+This is deliberate UX, not a fallback: steam-main obeys configures and
+stays tiled+expanded while only the self-managing popups float.
+
 Ghost-member pruning (closed/moved windows): `window.destroy` is a
 TRAP — its payload is an expired `HL.Window` object whose every field
 access errors (verified live: `tostring` prints `HL.Window(expired)`,

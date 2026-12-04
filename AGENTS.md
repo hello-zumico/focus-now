@@ -101,7 +101,20 @@ windows whose field access errors, and one error must never kill the
 chain (`float_refuser` nil-call ate the first version). `float_refuser`
 restores the window as a centered dialog (natural first-seen size
 capped inside the workarea, proportional fallback when the capture is
-corrupted) and calls `prune_everywhere` itself — waiting for the
+corrupted) Refusal requires EVIDENCE OF DELIVERY: the watchdog only counts
+oversize when `placed_rects[a].at` (stamped on every real place
+dispatch) is within 4s. Non-conformance without a recent configure is
+not refusal — skipped/bailed applies (fullscreen popups, focus churn)
+record collapse targets without any configure reaching the client, and
+the client then "exceeds" a target it was never asked to hit. Observed
+cascade: a fullscreen Telegram popup closed, applies skipped, collapse
+targets recorded for telegram+bluemail+vesktop with no configures
+delivered, the watchdog floated all three as "refusers", and corrupted
+natural captures (post-reload 102px slivers) made the restore center
+them AT 102 wide — thin columns in the middle of the scratchpad.
+Natural captures ≤200px on either axis are now discarded as corrupted,
+and restores never produce a window below usable dialog size.
+and calls `prune_everywhere` itself — waiting for the
 reconcile means waiting for a structural recalculate idle workspaces
 never get. For the same reason `tree_reconcile` prunes still-floating
 targets INSTANTLY rather than through the GC fuse. `prune_everywhere`

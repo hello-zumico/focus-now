@@ -735,14 +735,17 @@ local function float_refuser(a, area)
   if prune_everywhere then prune_everywhere(a) end
   if area then
     local nat = natural_sizes[a]
-    local w = math.min(nat and nat.x or math.floor(area.w * 0.5), math.max(200, area.w - 48))
-    local h = math.min(nat and nat.y or math.floor(area.h * 0.6), math.max(200, area.h - 48))
-    -- The recorded natural size can itself be corrupted when the window was
-    -- already tiled at module load: refuse anything that cannot fit.
-    if nat and (nat.x > area.w or nat.y > area.h) then
-      w = math.max(200, math.floor(area.w * 0.55))
-      h = math.max(200, math.floor(area.h * 0.75))
-    end
+    -- Captures at or below collapse size are post-reload slivers, not
+    -- natural sizes; captures bigger than the workarea are xwayland-scale
+    -- artifacts. Neither restores a usable dialog — use proportions.
+    local nat_ok = nat and nat.x > 200 and nat.y > 200 and nat.x <= area.w and nat.y <= area.h
+    if not nat_ok then nat = nil end
+    local w = math.min(nat and nat.x or math.floor(area.w * 0.55), math.max(200, area.w - 48))
+    local h = math.min(nat and nat.y or math.floor(area.h * 0.75), math.max(200, area.h - 48))
+    -- Never restore a window smaller than a usable dialog, whatever the
+    -- capture said — a centered 102px column is the worst of both worlds.
+    w = math.max(w, math.min(400, math.max(200, area.w - 48)))
+    h = math.max(h, math.min(300, math.max(200, area.h - 48)))
     local x = area.x + math.floor((area.w - w) / 2)
     local y = area.y + math.floor((area.h - h) / 2)
     hl.dispatch(hl.dsp.window.resize({ window = "address:" .. a, x = w, y = h, relative = false }))
@@ -780,7 +783,13 @@ local function shrink_watchdog()
       local ws = w and w.size
       if not w or w.floating then
         refuse_since[a] = nil
-      elseif ws and ws.x and (ws.x > pl.cw + 24 or ws.y > pl.ch + 24) then
+      elseif ws and ws.x and (ws.x > pl.cw + 24 or ws.y > pl.ch + 24)
+        and pl.at and os.time() - pl.at <= 4 then
+        -- Excess only counts as refusal when a configure was delivered
+        -- within the last 4s: a genuine refuser is re-placed on every
+        -- render (it never matches the dedupe), so fresh evidence always
+        -- exists. Without it the cause is a skipped/bailed apply — the
+        -- client was never even asked — and floating would punish obedience.
         refuse_since[a] = refuse_since[a] or os.time()
         if os.time() - refuse_since[a] >= 4 then
           float_refuser(a, pl.area)
@@ -826,7 +835,7 @@ local function place_cell(t, r, area, a)
     local ws = t.window and t.window.size
     if ws and ws.x == r.w and ws.y == r.h then return end
   end
-  placed_rects[k] = { x = x, y = y, w = w, h = h, cw = r.w, ch = r.h, area = area }
+  placed_rects[k] = { x = x, y = y, w = w, h = h, cw = r.w, ch = r.h, area = area, at = os.time() }
   t:place({ x = x, y = y, w = w, h = h })
 end
 
@@ -1678,7 +1687,7 @@ local function tree_place_client(t, r, box, area, a)
     local ws = t.window and t.window.size
     if ws and ws.x == w - left - right and ws.y == h - top - bottom then return end
   end
-  placed_rects[a] = { x = x, y = y, w = w, h = h, cw = w - left - right, ch = h - top - bottom, area = area }
+  placed_rects[a] = { x = x, y = y, w = w, h = h, cw = w - left - right, ch = h - top - bottom, area = area, at = os.time() }
   t:place({ x = x, y = y, w = w, h = h })
 end
 

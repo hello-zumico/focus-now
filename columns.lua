@@ -2595,6 +2595,7 @@ end
 
 local fn_last_ws = {}
 local fn_opened_at = {}
+local fn_open_burst = {}
 
 -- Popup-on-open: when the toggle is off, apps that open floating by their
 -- Omarchy rules (Steam, portals, the floating-window tag set) get tiled —
@@ -2629,7 +2630,8 @@ local function unfloat_popup(address)
   if ws and ws.name and ws.name:match("^special:") then return end
   local has_popup = false
   for _, tag in ipairs(window.tags or {}) do
-    if tag == "omarchy-floating-workspace" or tag == "pop" or tag == "floating-window" then return end
+    if tag == "omarchy-floating-workspace" or tag == "pop" or tag == "floating-window"
+      or tostring(tag):match("^focus%-now%-dialog") then return end
     if tag == "popup" then has_popup = true end
   end
   if has_popup then
@@ -2759,9 +2761,31 @@ end)
 hl.on("window.open", function(window)
   if not (window and window.address) then return end
   local ws = window.workspace
-  fn_last_ws[window.address] = ws and ws.name or nil
+  local wsname = ws and ws.name or nil
+  fn_last_ws[window.address] = wsname
   fn_opened_at[window.address] = os.time()
   local address = window.address
+  -- Transient-loop breaker: apps that open modal-ish windows without a
+  -- transient hint land them tiled, the layouts collapse them, and the app
+  -- destroys and respawns them on focus loss — a map/unmap storm (~1 open
+  -- per 150ms observed) that flips focus and reflows every window under
+  -- the pointer. Three opens on one workspace inside 3s is the signature:
+  -- float and tag the openers so they sit outside the layout (popup_skip
+  -- exempts focus-now-dialog). Clears after a quiet gap.
+  if wsname and not wsname:match("^special:") then
+    local now = os.time()
+    local burst = fn_open_burst[wsname]
+    if burst and now - burst.last <= 3 then burst.count = burst.count + 1
+    else burst = { count = 1 } end
+    burst.last = now
+    fn_open_burst[wsname] = burst
+    if burst.count >= 3 and not window.floating then
+      hl.dispatch(hl.dsp.window.tag({ window = "address:" .. tostring(address), tag = "+focus-now-dialog" }))
+      hl.dispatch(hl.dsp.window.float({ window = "address:" .. tostring(address), action = "on" }))
+      hl.dispatch(hl.dsp.window.center({ window = "address:" .. tostring(address) }))
+      return
+    end
+  end
   if popup_unfloat_allowed() then unfloat_popup(address)
   elseif popup_tag_allowed() then tag_popup(address) end
   -- Some float/tag rules land a beat after open; catch stragglers once.

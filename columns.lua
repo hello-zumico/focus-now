@@ -2606,7 +2606,8 @@ local function popup_skip(window)
   local ws = window.workspace
   if ws and ws.name and ws.name:match("^special:") then return true end
   for _, tag in ipairs(window.tags or {}) do
-    if tag == "omarchy-floating-workspace" or tag == "pop" or tag == "popup" then return true end
+    if tag == "omarchy-floating-workspace" or tag == "pop" or tag == "popup"
+      or tostring(tag):match("^focus%-now%-dialog") then return true end
   end
   return false
 end

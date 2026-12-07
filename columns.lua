@@ -2770,19 +2770,30 @@ hl.on("window.open", function(window)
   -- destroys and respawns them on focus loss — a map/unmap storm (~1 open
   -- per 150ms observed) that flips focus and reflows every window under
   -- the pointer. Three opens on one workspace inside 3s is the signature:
-  -- float and tag the openers so they sit outside the layout (popup_skip
-  -- exempts focus-now-dialog). Clears after a quiet gap.
+  -- float and tag every tracked opener so they sit outside the layout
+  -- (popup_skip exempts focus-now-dialog). Respawned transients inherit the
+  -- dead window's collapsed sliver size — bump the small survivors to a
+  -- usable dialog floor. Clears after a quiet gap.
   if wsname and not wsname:match("^special:") then
     local now = os.time()
     local burst = fn_open_burst[wsname]
-    if burst and now - burst.last <= 3 then burst.count = burst.count + 1
-    else burst = { count = 1 } end
+    if burst and now - burst.last <= 3 then
+      burst.count = burst.count + 1
+      table.insert(burst.addrs, address)
+    else burst = { count = 1, addrs = { address } } end
     burst.last = now
     fn_open_burst[wsname] = burst
-    if burst.count >= 3 and not window.floating then
-      hl.dispatch(hl.dsp.window.tag({ window = "address:" .. tostring(address), tag = "+focus-now-dialog" }))
-      hl.dispatch(hl.dsp.window.float({ window = "address:" .. tostring(address), action = "on" }))
-      hl.dispatch(hl.dsp.window.center({ window = "address:" .. tostring(address) }))
+    if burst.count >= 3 then
+      local w = window.size
+      local floor_x = w and math.max(w.x or 0, 500) or 500
+      local floor_y = w and math.max(w.y or 0, 400) or 400
+      for _, a in ipairs(burst.addrs) do
+        local sel = "address:" .. tostring(a)
+        hl.dispatch(hl.dsp.window.tag({ window = sel, tag = "+focus-now-dialog" }))
+        hl.dispatch(hl.dsp.window.float({ window = sel, action = "on" }))
+        hl.dispatch(hl.dsp.window.resize({ window = sel, x = floor_x, y = floor_y, relative = false }))
+        hl.dispatch(hl.dsp.window.center({ window = sel }))
+      end
       return
     end
   end

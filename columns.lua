@@ -2769,30 +2769,41 @@ hl.on("window.open", function(window)
   -- transient hint land them tiled, the layouts collapse them, and the app
   -- destroys and respawns them on focus loss — a map/unmap storm (~1 open
   -- per 150ms observed) that flips focus and reflows every window under
-  -- the pointer. Three opens on one workspace inside 3s is the signature:
-  -- float and tag every tracked opener so they sit outside the layout
-  -- (popup_skip exempts focus-now-dialog). Respawned transients inherit the
-  -- dead window's collapsed sliver size — bump the small survivors to a
-  -- usable dialog floor. Clears after a quiet gap.
+  -- the pointer. Two opens on one workspace inside ~2s is the signature —
+  -- no healthy app maps windows that fast: float and tag every tracked
+  -- opener so they sit outside the layout (popup_skip exempts
+  -- focus-now-dialog). Respawned transients inherit the dead window's
+  -- collapsed sliver size — bump only the small ones to a usable dialog
+  -- floor; already-floating openers keep their own size. Clears after a
+  -- quiet gap.
   if wsname and not wsname:match("^special:") then
     local now = os.time()
     local burst = fn_open_burst[wsname]
-    if burst and now - burst.last <= 3 then
+    if burst and now - burst.last <= 2 then
       burst.count = burst.count + 1
       table.insert(burst.addrs, address)
     else burst = { count = 1, addrs = { address } } end
     burst.last = now
     fn_open_burst[wsname] = burst
-    if burst.count >= 3 then
-      local w = window.size
-      local floor_x = w and math.max(w.x or 0, 500) or 500
-      local floor_y = w and math.max(w.y or 0, 400) or 400
+    if burst.count >= 2 then
       for _, a in ipairs(burst.addrs) do
         local sel = "address:" .. tostring(a)
-        hl.dispatch(hl.dsp.window.tag({ window = sel, tag = "+focus-now-dialog" }))
-        hl.dispatch(hl.dsp.window.float({ window = sel, action = "on" }))
-        hl.dispatch(hl.dsp.window.resize({ window = sel, x = floor_x, y = floor_y, relative = false }))
-        hl.dispatch(hl.dsp.window.center({ window = sel }))
+        local w = hl.get_window(sel)
+        if w then
+          hl.dispatch(hl.dsp.window.tag({ window = sel, tag = "+focus-now-dialog" }))
+          if not w.floating then
+            hl.dispatch(hl.dsp.window.float({ window = sel, action = "on" }))
+            local s = w.size
+            if s and math.min(s.x or 0, s.y or 0) < 400 then
+              hl.dispatch(hl.dsp.window.resize({
+                window = sel,
+                x = math.max(s.x or 0, 500), y = math.max(s.y or 0, 400),
+                relative = false,
+              }))
+              hl.dispatch(hl.dsp.window.center({ window = sel }))
+            end
+          end
+        end
       end
       return
     end

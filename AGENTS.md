@@ -85,42 +85,55 @@ Node ratios are never mutated by the overlay; they persist into the
 tree (serialized as `t` lines in the state file) so the resting
 arrangement survives `hyprctl reload`.
 
-Shrink-refusal floats (unshrinkable clients): some clients — Steam's
-CEF popups above all — ignore every tiled configure the compositor
-sends (verified: tiled, Special Offers renders at 1412x1660 — exactly
-2x natural, an xwayland scaling artifact on top of total refusal —
-while floating, exact resize dispatches work fine). A self-rescheduling
-1s watchdog (`shrink_watchdog`) compares each placed leaf's live client
-size against the `cw`/`ch` target recorded in `placed_rects`; >24px
-excess on either axis for 4s sustained floats the window. Detection
-must NOT live in render paths: renders stall on idle workspaces and
-rect-churn resets the stamp on busy ones, so it only ever fired in
-post-reload duplicate bursts. The watchdog reschedules BEFORE its body
-and the body is pcalled — `hl.get_windows` hands out mid-teardown
-windows whose field access errors, and one error must never kill the
-chain (`float_refuser` nil-call ate the first version). `float_refuser`
-restores the window as a centered dialog (natural first-seen size
-capped inside the workarea, proportional fallback when the capture is
-corrupted) Refusal requires EVIDENCE OF DELIVERY: the watchdog only counts
-oversize when `placed_rects[a].at` (stamped on every real place
-dispatch) is within 4s. Non-conformance without a recent configure is
-not refusal — skipped/bailed applies (fullscreen popups, focus churn)
-record collapse targets without any configure reaching the client, and
-the client then "exceeds" a target it was never asked to hit. Observed
-cascade: a fullscreen Telegram popup closed, applies skipped, collapse
-targets recorded for telegram+bluemail+vesktop with no configures
-delivered, the watchdog floated all three as "refusers", and corrupted
-natural captures (post-reload 102px slivers) made the restore center
-them AT 102 wide — thin columns in the middle of the scratchpad.
-Natural captures ≤200px on either axis are now discarded as corrupted,
-and restores never produce a window below usable dialog size.
-and calls `prune_everywhere` itself — waiting for the
-reconcile means waiting for a structural recalculate idle workspaces
-never get. For the same reason `tree_reconcile` prunes still-floating
-targets INSTANTLY rather than through the GC fuse. `prune_everywhere`
-is a module GLOBAL (no local) because `float_refuser` is defined ~1900
-lines before it — a local capture is impossible, global late binding
-resolves at call time.
+Shrink-refusal floors (unshrinkable clients): some clients — heavy
+browsers mid-reflow, Electron/Qt minimum-size windows — cannot or will
+not render at the collapse sliver. A self-rescheduling 1s watchdog
+(`shrink_watchdog`) compares each placed leaf's live client size
+against the `cw`/`ch` target recorded in `placed_rects`; >24px excess
+on either axis for 4s sustained records the live size as that leaf's
+floor in `leaf_min_overrides` (module GLOBAL, capped at half the
+monitor per axis) — the solver then gives the leaf a wider compartment
+and the window STAYS TILED. NEVER float refusers: the previous
+float-them-as-dialogs design is why windows (devin-desktop, omawrite)
+"popped out of the layout on their own" — focus churn collapsed a
+min-size app, it physically could not comply, and 4s later it was a
+floating window the user never asked for. Floating main windows read
+as the desktop randomly popping windows out.
+
+Detection rules, all hard-won:
+- Refusal requires EVIDENCE OF DELIVERY: oversize only counts when
+  `placed_rects[a].at` (stamped on every real place dispatch) is within
+  4s. Non-conformance without a recent configure is a skipped/bailed
+  apply, not refusal — the client was never even asked.
+- A client still SHRINKING between ticks is complying slowly, not
+  refusing — the clock resets. Without this the recorded floor is a
+  mid-shrink snapshot: zen once recorded 1536x864 (its pre-collapse
+  full size) as a "minimum", minimums oversubscribed the workarea, the
+  grid fallback's own assert (`maxCols > 0`) killed the render, and
+  the workspace froze at resting ratios — the recurring "windows split
+  into 4 panes" report. Any floor near full-screen is always bogus.
+- Only the exceeding axis earns a floor; the other axis would inherit
+  a bogus minimum from whatever size the client happened to be at.
+- Decay: a compliant client rendering below its recorded floor proves
+  the floor overshot, so the watchdog relaxes it toward the observed
+  size. Limits: in normal operation the floor itself prevents smaller
+  cells, so decay mostly heals freeze/stale states — the cap and the
+  shrinking-reset are the real defenses.
+- Every entry in the watchdog tick is inside its OWN pcall:
+  `hl.get_windows` hands out mid-teardown windows whose field access
+  raises, and one bad entry aborting the loop starves the decay pass
+  for every entry after it. The tick body is pcalled too, and the
+  chain reschedules BEFORE the body — one error must never kill it.
+- Overrides prune on window close; when a solve fails the umbrella
+  clears overrides for that tree (genuine refusers re-record within
+  seconds).
+
+The render must never die: `tree_solve_render`/`tree_grid_render` run
+inside a pcall in `recalculate` — any failure falls back to the
+resting ratio render and clears the tree's overrides. A dead render
+leaves every window frozen at its last commit indefinitely because
+idle workspaces get no structural recalculate; this was the visible
+mechanism behind the sporadic 4-pane freeze.
 
 Ghost-member pruning (closed/moved windows): `window.destroy` is a
 TRAP — its payload is an expired `HL.Window` object whose every field

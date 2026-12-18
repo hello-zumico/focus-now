@@ -716,53 +716,46 @@ local function is_flex(v) return (v or 0) <= 0 end
 -- focus churn must not compress the grace window.
 local refuse_since = {}
 
--- First-seen client size, captured before our first placement resizes it.
--- When a shrink-refuser floats, its current size is whatever damage the
--- tiled squeeze left (a collapsed sliver, or an xwayland-scale artifact
--- bigger than the screen) — the natural size is the only sane restore.
-natural_sizes = natural_sizes or {}
+-- Observed client minimums: a client that cannot honor the collapse cell
+-- (Electron/Qt minimum-size windows) reserves its real size as that leaf's
+-- floor instead of floating — the solver gives it a wider cell and it stays
+-- a tile citizen. Floating main windows on refusal read as the desktop
+-- randomly popping windows out of the layout.
+leaf_min_overrides = leaf_min_overrides or {}
 
--- Float a shrink-refuser as a reasonable dialog: natural size capped inside
--- the workarea with margins, centered. Without this the window floats in
--- whatever corrupted geometry the tiled fight left behind (a collapsed
--- sliver, or an xwayland-scale artifact bigger than the screen).
-local function float_refuser(a, area)
+local function note_shrink_refusal(a, size, target)
   refuse_since[a] = nil
-  hl.dispatch(hl.dsp.window.float({ window = "address:" .. a, action = "on" }))
-  -- Drop the leaf immediately: waiting for the reconcile means waiting for
-  -- a structural recalculate that idle workspaces never get, and the ghost
-  -- keeps its collapse minimum the whole time. prune_everywhere serializes.
-  if prune_everywhere then prune_everywhere(a) end
-  if area then
-    local nat = natural_sizes[a]
-    -- Captures at or below collapse size are post-reload slivers, not
-    -- natural sizes; captures bigger than the workarea are xwayland-scale
-    -- artifacts. Neither restores a usable dialog — use proportions.
-    local nat_ok = nat and nat.x > 200 and nat.y > 200 and nat.x <= area.w and nat.y <= area.h
-    if not nat_ok then nat = nil end
-    local w = math.min(nat and nat.x or math.floor(area.w * 0.55), math.max(200, area.w - 48))
-    local h = math.min(nat and nat.y or math.floor(area.h * 0.75), math.max(200, area.h - 48))
-    -- Never restore a window smaller than a usable dialog, whatever the
-    -- capture said — a centered 102px column is the worst of both worlds.
-    w = math.max(w, math.min(400, math.max(200, area.w - 48)))
-    h = math.max(h, math.min(300, math.max(200, area.h - 48)))
-    local x = area.x + math.floor((area.w - w) / 2)
-    local y = area.y + math.floor((area.h - h) / 2)
-    hl.dispatch(hl.dsp.window.resize({ window = "address:" .. a, x = w, y = h, relative = false }))
-    hl.dispatch(hl.dsp.window.move({ window = "address:" .. a, x = x, y = y, relative = false }))
+  -- Cap: a floor past half the monitor is never a real client minimum —
+  -- it is a mid-shrink snapshot or total non-compliance, and at full width
+  -- it oversubscribes the solver's minimums and kills the render outright.
+  local capW, capH = math.huge, math.huge
+  local ok, ms = pcall(hl.get_monitors)
+  if ok and ms then
+    for _, m in ipairs(ms) do
+      local scale = tonumber(m.scale) or 1
+      if scale <= 0 then scale = 1 end
+      capW = math.min(capW, math.floor((tonumber(m.width) or 0) / scale * 0.5))
+      capH = math.min(capH, math.floor((tonumber(m.height) or 0) / scale * 0.5))
+    end
   end
-end
-
-local function clear_shrink_refusal(a)
-  refuse_since[a] = nil
+  if capW == math.huge then capW, capH = 960, 540 end
+  local ov = leaf_min_overrides[a] or { w = 0, h = 0 }
+  -- Only the axis that actually exceeded its target earns a floor — a wide
+  -- client squeezed vertically must not inherit a bogus height minimum.
+  if target and size.x and size.x > target.x + 24 then ov.w = math.max(ov.w, math.min(size.x, capW)) end
+  if target and size.y and size.y > target.y + 24 then ov.h = math.max(ov.h, math.min(size.y, capH)) end
+  leaf_min_overrides[a] = ov
+  -- Nudge a re-solve so the leaf's compartment widens to the floor.
+  hl.dispatch(hl.dsp.layout("noop"))
 end
 
 -- Self-rescheduling conformance watchdog: compares each placed leaf's live
 -- client size against the target we last committed. >24px excess on either
--- axis for 4s sustained floats the window — some clients (Steam's CEF
--- popups) ignore tiled configures entirely and physically cannot render at
--- the collapsed cell. Timestamps, not ticks: a stalled timer must not
--- compress the grace. Windows that vanished or floated already drop out.
+-- axis for 4s sustained records that size as the leaf's floor — some clients
+-- (Electron/Qt minimum-size windows) physically cannot render at the
+-- collapsed cell, so the solver gives them a wider compartment instead of
+-- fighting them. Timestamps, not ticks: a stalled timer must not compress
+-- the grace. Windows that vanished or floated already drop out.
 shrink_watchdog_generation = (shrink_watchdog_generation or 0) + 1
 
 local function shrink_watchdog()
@@ -778,6 +771,11 @@ local function shrink_watchdog()
     if w.address then live[tostring(w.address)] = w end
   end
   for a, pl in pairs(placed_rects or {}) do
+    -- Each entry inside its own pcall: one mid-teardown window whose field
+    -- access raises must not abort the tick — the entries after it carry
+    -- the decay that heals overshot floors, and skipping them freezes the
+    -- layout permanently.
+    pcall(function()
     if type(a) == "string" and a:match("^0x") and pl.cw then
       local w = live[a]
       local ws = w and w.size
@@ -790,14 +788,33 @@ local function shrink_watchdog()
         -- render (it never matches the dedupe), so fresh evidence always
         -- exists. Without it the cause is a skipped/bailed apply — the
         -- client was never even asked — and floating would punish obedience.
-        refuse_since[a] = refuse_since[a] or os.time()
-        if os.time() - refuse_since[a] >= 4 then
-          float_refuser(a, pl.area)
+        -- A client still shrinking between ticks is complying slowly, not
+        -- refusing — reset the clock, else the recorded floor is a
+        -- mid-shrink snapshot inflated far above the real minimum.
+        local now = os.time()
+        local rs = refuse_since[a]
+        if rs and rs.w and (ws.x < rs.w - 24 or ws.y < rs.h - 24) then rs = nil end
+        if not rs then
+          rs = { t = now, w = ws.x, h = ws.y }
+          refuse_since[a] = rs
+        else
+          rs.w, rs.h = ws.x, ws.y
+        end
+        if now - rs.t >= 4 then
+          note_shrink_refusal(a, ws, { x = pl.cw, y = pl.ch })
         end
       else
         refuse_since[a] = nil
+        -- Decay: a compliant client rendering below its recorded floor proves
+        -- the floor overshot — relax it toward what the client actually uses.
+        local ov = leaf_min_overrides and leaf_min_overrides[a]
+        if ov and ws and ws.x and (ov.w > 0 or ov.h > 0) then
+          if ov.w > 0 and ws.x < ov.w - 24 then ov.w = math.max(collapse_floor(), ws.x) end
+          if ov.h > 0 and ws.y < ov.h - 24 then ov.h = math.max(collapse_floor(), ws.y) end
+        end
       end
     end
+    end)
   end
   end)
 end
@@ -826,10 +843,6 @@ local function place_cell(t, r, area, a)
   -- the rect we last committed, the cache is stale and we re-place.
   placed_rects = placed_rects or {}
   local k = a or tostring(t)
-  if a and not natural_sizes[a] then
-    local presize = t.window and t.window.size
-    if presize and presize.x and presize.x > 0 then natural_sizes[a] = { x = presize.x, y = presize.y } end
-  end
   local pl = placed_rects[k]
   if pl and pl.x == x and pl.y == y and pl.w == w and pl.h == h then
     local ws = t.window and t.window.size
@@ -1629,7 +1642,13 @@ local function tree_minimum(n, area, edges)
       elseif side == "right" then right = right + bar
       else top = top + bar end
     end
-    return { w = collapse_floor() + left + right, h = collapse_floor() + top + bottom,
+    -- A leaf whose client proved it cannot shrink (shrink-refusal override)
+    -- carries its observed size as the floor — the solver then gives it a
+    -- wider compartment instead of fighting it every render.
+    local ov = leaf_min_overrides and leaf_min_overrides[n.leaf]
+    local fw = ov and math.max(collapse_floor(), ov.w) or collapse_floor()
+    local fh = ov and math.max(collapse_floor(), ov.h) or collapse_floor()
+    return { w = fw + left + right, h = fh + top + bottom,
       left = left, right = right, top = top, bottom = bottom }
   end
   local box = n.box or area
@@ -1678,10 +1697,6 @@ local function tree_place_client(t, r, box, area, a)
   -- arrangement must not re-dispatch a resize to the app. Live size check
   -- re-asserts if the compositor drifted the client off our last commit.
   placed_rects = placed_rects or {}
-  if a and not natural_sizes[a] then
-    local presize = t.window and t.window.size
-    if presize and presize.x and presize.x > 0 then natural_sizes[a] = { x = presize.x, y = presize.y } end
-  end
   local pl = placed_rects[a]
   if pl and pl.x == x and pl.y == y and pl.w == w and pl.h == h then
     local ws = t.window and t.window.size
@@ -2153,11 +2168,29 @@ local tree_spec = {
       -- the resting tree stays balanced and expansion rides on top.
       if opts_enabled and opts_expand then
         local leafCount = #tree_leaves(st.tree)
-        local req = tree_req(st, st.tree, st.sizes or {}, leafCount, ctx.area, nil, tree_focused(st, live))
-        if req.minW > ctx.area.w or req.minH > ctx.area.h then
-          tree_grid_render(st, live, st.geom or {}, ctx.area, tree_focused(st, live))
-        else
-          tree_solve_render(st, st.tree, req, ctx.area, live, st.geom or {}, ctx.area)
+        -- The expansion solve must never kill the render: an assert or a
+        -- poisoned minimum (overshot shrink-refusal floor) leaves every
+        -- window frozen at its last commit until the next lucky recalc.
+        -- Any failure falls back to the resting ratio render — visually
+        -- plain, but alive.
+        local ok = pcall(function()
+          local req = tree_req(st, st.tree, st.sizes or {}, leafCount, ctx.area, nil, tree_focused(st, live))
+          if req.minW > ctx.area.w or req.minH > ctx.area.h then
+            tree_grid_render(st, live, st.geom or {}, ctx.area, tree_focused(st, live))
+          else
+            tree_solve_render(st, st.tree, req, ctx.area, live, st.geom or {}, ctx.area)
+          end
+        end)
+        if not ok then
+          -- A failed solve is nearly always poisoned minimums from overshot
+          -- shrink floors — clear them (genuine refusers re-record within
+          -- seconds) so the next render solves clean instead of falling
+          -- back forever.
+          for a in pairs(leaf_min_overrides or {}) do
+            if tree_find(st.tree, a) then leaf_min_overrides[a] = nil end
+          end
+          local minimum = tree_minimum(st.tree, ctx.area)
+          tree_render(st, st.tree, ctx.area, live, st.geom or {}, ctx.area, minimum)
         end
       else
         local minimum = tree_minimum(st.tree, ctx.area)
@@ -2705,7 +2738,7 @@ local function close_prune(window)
   local ok, addr = pcall(function() return window.address end)
   if not (ok and addr) then return end
   closing_addrs[addr] = os.time()
-  natural_sizes[addr] = nil
+  leaf_min_overrides[addr] = nil
   prune_everywhere(addr)
 end
 
@@ -2872,6 +2905,16 @@ hl.on("window.move_to_workspace", function(window, workspace)
       tagged = true
       break
     end
+  end
+  -- Floating windows on the stash still render — floating draws globally,
+  -- so a floated window "minimized" to special:minimized keeps covering the
+  -- screen and reads as unminimizable. Unfloat on landing so it actually
+  -- hides; a dock restore brings it back as a tile citizen.
+  if window.floating then
+    hl.dispatch(hl.dsp.window.float({
+      action = "off",
+      window = "address:" .. tostring(window.address),
+    }))
   end
   if tagged or hyprdrive_loaded() then return end
   hl.timer(function()

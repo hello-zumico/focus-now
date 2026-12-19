@@ -729,6 +729,11 @@ local function is_flex(v) return (v or 0) <= 0 end
 -- float rule had won. Timestamps, not render counts: render bursts during
 -- focus churn must not compress the grace window.
 local refuse_since = {}
+local fn_opened_at_early = nil  -- forward binding; real table assigned at fn_opened_at definition
+
+-- Exonerated clients: a window that once honors a small cell has proven it
+-- can shrink — never floor it again (and clear any floor it already has).
+leaf_compliant = leaf_compliant or {}
 
 -- Observed client minimums: a client that cannot honor the collapse cell
 -- (Electron/Qt minimum-size windows) reserves its real size as that leaf's
@@ -739,6 +744,8 @@ leaf_min_overrides = leaf_min_overrides or {}
 
 local function note_shrink_refusal(a, size, target)
   refuse_since[a] = nil
+  local exo = leaf_compliant[a]
+  if type(exo) == "table" and exo.w and exo.h then return end  -- proven shrinkable both axes
   -- Cap: a floor past half the monitor is never a real client minimum —
   -- it is a mid-shrink snapshot or total non-compliance, and at full width
   -- it oversubscribes the solver's minimums and kills the render outright.
@@ -756,8 +763,10 @@ local function note_shrink_refusal(a, size, target)
   local ov = leaf_min_overrides[a] or { w = 0, h = 0 }
   -- Only the axis that actually exceeded its target earns a floor — a wide
   -- client squeezed vertically must not inherit a bogus height minimum.
-  if target and size.x and size.x > target.x + 24 then ov.w = math.max(ov.w, math.min(size.x, capW)) end
-  if target and size.y and size.y > target.y + 24 then ov.h = math.max(ov.h, math.min(size.y, capH)) end
+  local exo2 = type(leaf_compliant[a]) == "table" and leaf_compliant[a] or { w = false, h = false }
+  if target and size.x and size.x > target.x + 24 and not exo2.w then ov.w = math.max(ov.w, math.min(size.x, capW)) end
+  if target and size.y and size.y > target.y + 24 and not exo2.h then ov.h = math.max(ov.h, math.min(size.y, capH)) end
+  ov.at = os.time()
   leaf_min_overrides[a] = ov
   -- Nudge a re-solve so the leaf's compartment widens to the floor.
   hl.dispatch(hl.dsp.layout("noop"))
@@ -801,24 +810,46 @@ local function shrink_watchdog()
         -- within the last 4s: a genuine refuser is re-placed on every
         -- render (it never matches the dedupe), so fresh evidence always
         -- exists. Without it the cause is a skipped/bailed apply — the
-        -- client was never even asked — and floating would punish obedience.
-        -- A client still shrinking between ticks is complying slowly, not
-        -- refusing — reset the clock, else the recorded floor is a
-        -- mid-shrink snapshot inflated far above the real minimum.
+        -- client was never even asked — and flooring would punish obedience.
+        -- Only a STATIC oversize is evidence: any significant size change
+        -- between ticks — shrinking OR growing — means the client is in
+        -- flux (booting VM resizing itself, mid-reflow browser), and a
+        -- floor recorded from a moving target is a bogus snapshot. qemu
+        -- once floored at exactly the half-monitor cap this way: squeezed
+        -- while its guest boot-churned resolutions, then stuck forever
+        -- because the floor itself prevented ever re-testing smaller.
         local now = os.time()
+        local young = fn_opened_at_early and fn_opened_at_early[a] and (now - fn_opened_at_early[a] < 20)
         local rs = refuse_since[a]
-        if rs and rs.w and (ws.x < rs.w - 24 or ws.y < rs.h - 24) then rs = nil end
+        if rs and rs.w and (math.abs(ws.x - rs.w) > 8 or math.abs(ws.y - rs.h) > 8) then rs = nil end
+        if young then rs = nil end  -- startup grace: configures are not yet timely
         if not rs then
           rs = { t = now, w = ws.x, h = ws.y }
           refuse_since[a] = rs
         else
           rs.w, rs.h = ws.x, ws.y
         end
-        if now - rs.t >= 4 then
+        if now - rs.t >= 8 then
           note_shrink_refusal(a, ws, { x = pl.cw, y = pl.ch })
         end
       else
         refuse_since[a] = nil
+        -- Exoneration: honoring a genuinely small cell proves the client can
+        -- shrink — clear any floor it carries and never floor it again.
+        if ws and ws.x and ((pl.cw and pl.cw <= 120) or (pl.ch and pl.ch <= 120)) then
+          local exo = leaf_compliant[a]
+          if type(exo) ~= "table" then exo = { w = false, h = false } end
+          if pl.cw and pl.cw <= 120 then exo.w = true end
+          if pl.ch and pl.ch <= 120 then exo.h = true end
+          leaf_compliant[a] = exo
+          local ov2 = leaf_min_overrides and leaf_min_overrides[a]
+          if ov2 then
+            if exo.w then ov2.w = 0 end
+            if exo.h then ov2.h = 0 end
+            if ov2.w <= 0 and ov2.h <= 0 then leaf_min_overrides[a] = nil end
+            hl.dispatch(hl.dsp.layout("noop"))
+          end
+        end
         -- Decay: a compliant client rendering below its recorded floor proves
         -- the floor overshot — relax it toward what the client actually uses.
         local ov = leaf_min_overrides and leaf_min_overrides[a]
@@ -826,6 +857,15 @@ local function shrink_watchdog()
           if ov.w > 0 and ws.x < ov.w - 24 then ov.w = math.max(collapse_floor(), ws.x) end
           if ov.h > 0 and ws.y < ov.h - 24 then ov.h = math.max(collapse_floor(), ws.y) end
         end
+      end
+      -- Expiry: floors older than 15min are retested — the circular trap
+      -- (the floor itself prevents ever observing smaller compliance) means
+      -- nothing else can heal a bogus recording. Genuine refusers re-record
+      -- within seconds; exonerated compliers never do.
+      local ovx = leaf_min_overrides and leaf_min_overrides[a]
+      if ovx and ovx.at and os.time() - ovx.at > 900 then
+        leaf_min_overrides[a] = nil
+        hl.dispatch(hl.dsp.layout("noop"))
       end
     end
     end)
@@ -2676,6 +2716,7 @@ end
 
 local fn_last_ws = {}
 local fn_opened_at = {}
+fn_opened_at_early = fn_opened_at
 local fn_open_burst = {}
 
 -- Popup-on-open: when the toggle is off, apps that open floating by their
@@ -2787,6 +2828,8 @@ local function close_prune(window)
   if not (ok and addr) then return end
   closing_addrs[addr] = os.time()
   leaf_min_overrides[addr] = nil
+  leaf_compliant[addr] = nil
+  fn_opened_at[addr] = nil
   prune_everywhere(addr)
 end
 

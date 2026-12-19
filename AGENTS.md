@@ -105,28 +105,45 @@ Detection rules, all hard-won:
   `placed_rects[a].at` (stamped on every real place dispatch) is within
   4s. Non-conformance without a recent configure is a skipped/bailed
   apply, not refusal — the client was never even asked.
-- A client still SHRINKING between ticks is complying slowly, not
-  refusing — the clock resets. Without this the recorded floor is a
-  mid-shrink snapshot: zen once recorded 1536x864 (its pre-collapse
-  full size) as a "minimum", minimums oversubscribed the workarea, the
-  grid fallback's own assert (`maxCols > 0`) killed the render, and
-  the workspace froze at resting ratios — the recurring "windows split
-  into 4 panes" report. Any floor near full-screen is always bogus.
+- Only a STATIC oversize is evidence: ANY significant size change
+  between ticks (>8px either direction) resets the clock. A client
+  whose size moves is in flux (booting VM cycling resolutions,
+  mid-reflow browser), and a floor recorded from a moving target is
+  a bogus snapshot. qemu once floored at exactly the half-monitor cap
+  this way: squeezed while its guest boot-churned, then stuck because
+  the floor itself prevented ever re-testing smaller — the circular
+  trap. Earlier "shrinking resets" alone was insufficient: zen once
+  recorded 1536x864 (pre-collapse full size) as a "minimum", minimums
+  oversubscribed the workarea, the grid fallback's own assert killed
+  the render, and the workspace froze at resting ratios — the
+  recurring "windows split into 4 panes" report. Any floor near
+  full-screen is always bogus.
+- STARTUP GRACE: no refusal accrues in a window's first 20s —
+  configures are not timely during init (fn_opened_at).
+- Sustained time is 8s (was 4s): scaling a VM display or reflowing
+  a heavy page is expensive; busy-but-compliant clients need slack.
+- EXONERATION (`leaf_compliant`, module global, per-axis {w,h}): a
+  client honoring a genuinely small cell (either target axis <=120px)
+  has proven it can shrink — that axis's floor clears and is never
+  recorded again. This is what breaks the circular trap permanently.
+- EXPIRY: floors older than 15min (ov.at) are dropped and retested —
+  the circular trap means nothing else can heal a bogus recording;
+  genuine static refusers re-record within seconds, exonerated
+  compliers never do.
 - Only the exceeding axis earns a floor; the other axis would inherit
   a bogus minimum from whatever size the client happened to be at.
 - Decay: a compliant client rendering below its recorded floor proves
   the floor overshot, so the watchdog relaxes it toward the observed
-  size. Limits: in normal operation the floor itself prevents smaller
-  cells, so decay mostly heals freeze/stale states — the cap and the
-  shrinking-reset are the real defenses.
+  size. Decay mostly heals freeze/stale states — static-only evidence,
+  exoneration and expiry are the real defenses.
 - Every entry in the watchdog tick is inside its OWN pcall:
   `hl.get_windows` hands out mid-teardown windows whose field access
   raises, and one bad entry aborting the loop starves the decay pass
   for every entry after it. The tick body is pcalled too, and the
   chain reschedules BEFORE the body — one error must never kill it.
-- Overrides prune on window close; when a solve fails the umbrella
-  clears overrides for that tree (genuine refusers re-record within
-  seconds).
+- Overrides and exoneration prune on window close; when a solve fails
+  the umbrella clears overrides for that tree (genuine refusers
+  re-record within seconds).
 
 The render must never die: `tree_solve_render`/`tree_grid_render` run
 inside a pcall in `recalculate` — any failure falls back to the

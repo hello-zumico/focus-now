@@ -327,10 +327,24 @@ end
 local function verb_frozen(st, rest)
   if not hover_released then return false end
   local fresh = st.new_leaf_at
-  if not fresh then return true end
-  for a in rest:gmatch("(0x%x+)") do
-    local t = fresh[a]
-    if t and os.clock() - t < 5 then return false end
+  if fresh then
+    for a in rest:gmatch("(0x%x+)") do
+      local t = fresh[a]
+      if t and os.clock() - t < 5 then return false end
+    end
+  end
+  -- Rate-limited evidence: a stuck freeze stranding expansion is the other
+  -- pane-suspect — log drops (not every tick, they machine-gun otherwise).
+  local now = os.time()
+  if (st._freeze_log_at or 0) + 20 < now then
+    st._freeze_log_at = now
+    pcall(function()
+      local f = io.open("/tmp/focus-now-render-debug.log", "a")
+      if f then
+        f:write(os.date("%H:%M:%S") .. " VERB-FROZEN rest=" .. tostring(rest):sub(1, 120) .. "\n")
+        f:close()
+      end
+    end)
   end
   return true
 end
@@ -2168,12 +2182,32 @@ local tree_spec = {
       -- the resting tree stays balanced and expansion rides on top.
       if opts_enabled and opts_expand then
         local leafCount = #tree_leaves(st.tree)
+        -- A solve with no focused leaf renders resting-ish panes — the same
+        -- visible state as the freeze bug. Log it once per workspace so the
+        -- next report carries evidence instead of guesses.
+        if leafCount > 1 and not tree_focused(st, live) and not st._nolog_nofocus then
+          st._nolog_nofocus = true
+          pcall(function()
+            local f = io.open("/tmp/focus-now-render-debug.log", "a")
+            if f then
+              f:write(os.date("%H:%M:%S") .. " NO-FOCUSED-LEAF ws=" .. tostring(key)
+                .. " tree=" .. tostring(tree_ser(st.tree)) .. "\n")
+              for a, t in pairs(live) do
+                local w = t.window
+                f:write("  live " .. tostring(a) .. " fh=" .. tostring(w and w.focus_history_id) .. "\n")
+              end
+              f:close()
+            end
+          end)
+        elseif tree_focused(st, live) then
+          st._nolog_nofocus = nil
+        end
         -- The expansion solve must never kill the render: an assert or a
         -- poisoned minimum (overshot shrink-refusal floor) leaves every
         -- window frozen at its last commit until the next lucky recalc.
         -- Any failure falls back to the resting ratio render — visually
         -- plain, but alive.
-        local ok = pcall(function()
+        local ok, solve_err = pcall(function()
           local req = tree_req(st, st.tree, st.sizes or {}, leafCount, ctx.area, nil, tree_focused(st, live))
           if req.minW > ctx.area.w or req.minH > ctx.area.h then
             tree_grid_render(st, live, st.geom or {}, ctx.area, tree_focused(st, live))
@@ -2182,6 +2216,20 @@ local tree_spec = {
           end
         end)
         if not ok then
+          -- Capture the exact failure: the fallback reads identical to the
+          -- frozen-pane bug, so the cause must be on disk to ever be fixed.
+          pcall(function()
+            local f = io.open("/tmp/focus-now-render-debug.log", "a")
+            if f then
+              f:write(os.date("%H:%M:%S") .. " SOLVE-FAIL ws=" .. tostring(key)
+                .. " err=" .. tostring(solve_err)
+                .. " tree=" .. tostring(tree_ser(st.tree)) .. "\n")
+              for a, ov in pairs(leaf_min_overrides or {}) do
+                f:write("  override " .. tostring(a) .. " w=" .. tostring(ov.w) .. " h=" .. tostring(ov.h) .. "\n")
+              end
+              f:close()
+            end
+          end)
           -- A failed solve is nearly always poisoned minimums from overshot
           -- shrink floors — clear them (genuine refusers re-record within
           -- seconds) so the next render solves clean instead of falling

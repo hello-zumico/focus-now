@@ -603,18 +603,26 @@ local function live_addrs(ctx)
   local map, order = {}, {}
   for _, t in ipairs(ctx.targets) do
     local w = t.window
+    -- Probe inside a pcall: a mid-teardown window object raises on ANY
+    -- field access, and one dead target aborting this loop means no render
+    -- at all — frozen panes. Dead targets are simply absent here; the tree
+    -- GC drops their leaves within seconds.
+    local probe_ok, addr, floating, gsize = pcall(function()
+      if not (w and w.address) then return nil end
+      return w.address, w.floating, w.group and w.group.size or nil
+    end)
     -- Floating windows stay out of the structure entirely: the layout owns
     -- the rects of every target it places, so a kept float's external
     -- resizes/moves (pop-out, floating rules, manual resize) are stomped
     -- back into its cell on the next render. Pruned here, an unfloated
     -- window re-enters through the normal not-inTree insert.
-    if w and w.address and not w.floating then
-      map[w.address] = t
+    if probe_ok and addr and not floating then
+      map[addr] = t
       grouped_addrs = grouped_addrs or {}
       -- Member count, not a boolean: a stacked groupbar reserves one strip
       -- per member.
-      grouped_addrs[w.address] = w.group and w.group.size or nil
-      order[#order + 1] = w.address
+      grouped_addrs[addr] = gsize
+      order[#order + 1] = addr
     end
   end
   return map, order
@@ -1600,9 +1608,23 @@ local function tree_focused(st, live, skip)
   local best, pick = math.huge, nil
   for a, t in pairs(live) do
     if a ~= skip and inTree[a] then
-      local w = t.window
-      local fid = w and w.focus_history_id or math.huge
+      local ok, fid = pcall(function()
+        return t.window and t.window.focus_history_id
+      end)
+      fid = (ok and fid) or math.huge
       if fid < best then best, pick = fid, a end
+    end
+  end
+  if not pick then
+    -- focus_history_id can be nil on every leaf in rare compositor states;
+    -- with no focused leaf the solve renders resting panes — the exact
+    -- frozen-grid symptom. The compositor's active window is authoritative:
+    -- if it is in this tree, it is the focus. On inactive workspaces it is
+    -- never inTree, so this changes nothing there.
+    local ok, aw = pcall(hl.get_active_window)
+    if ok and aw then
+      local ok2, addr = pcall(function() return aw.address end)
+      if ok2 and addr and inTree[addr] then pick = addr end
     end
   end
   return pick
@@ -1619,7 +1641,11 @@ local function tree_reconcile(ctx, st, live)
   local floating_now = {}
   for _, t in ipairs(ctx.targets) do
     local w = t.window
-    if w and w.address and w.floating then floating_now[w.address] = true end
+    local probe_ok, addr, floating = pcall(function()
+      if not (w and w.address) then return nil end
+      return w.address, w.floating
+    end)
+    if probe_ok and addr and floating then floating_now[addr] = true end
   end
   local pruned = false
   for _, a in ipairs(tree_leaves(st.tree)) do
@@ -1654,8 +1680,11 @@ local function tree_reconcile(ctx, st, live)
   if st.tree then tree_stamp_boxes(st, st.tree, ctx.area, ctx.area) end
   for _, t in ipairs(ctx.targets) do
     local w = t.window
-    local a = w and w.address
-    if a and not inTree[a] and not w.floating and not closing_recently(a) then
+    local probe_ok, a, floating = pcall(function()
+      if not (w and w.address) then return nil end
+      return w.address, w.floating
+    end)
+    if probe_ok and a and not inTree[a] and not floating and not closing_recently(a) then
       tree_insert(st, a, tree_focused(st, live, a))
       inTree[a] = true
       st.new_leaf_at = st.new_leaf_at or {}
@@ -2195,14 +2224,41 @@ local function tree_pointer_engine(st, ctx)
   drag_log("resize arm " .. a)
 end
 
-local tree_spec = {
-  recalculate = function(ctx)
+local tree_recalculate_inner  -- forward: assigned below, called by recovery
+
+-- Cause-independent recovery for the frozen-pane failure class. Whatever
+-- the poison (dead window objects, corrupt overlay state, bogus floors, a
+-- stuck freeze), persistent render failure converges to one nuclear fix:
+-- drop every suspect input and rebuild the structure fresh from live
+-- windows. Throttled to once a minute — transient poisons (mid-teardown
+-- windows) clear through the normal GC in seconds and never reach this.
+local function attempt_recovery(ctx, key, st, why)
+  if not st then return end
+  local now = os.time()
+  st.recalc_fail_since = st.recalc_fail_since or now
+  if now - st.recalc_fail_since <= 5 then return end
+  if st.last_rebuild and now - st.last_rebuild < 60 then return end
+  st.last_rebuild = now
+  st.recalc_fail_since = nil
+  for a in pairs(leaf_min_overrides or {}) do
+    if st.tree and tree_find(st.tree, a) then leaf_min_overrides[a] = nil end
+  end
+  st.tree, st.sizes, st.geom, st.missing, st.rz = nil, nil, {}, {}, nil
+  pcall(function() focus_now_set_hover_release(false) end)
+  pcall(function()
+    local f = io.open("/tmp/focus-now-render-debug.log", "a")
+    if f then
+      f:write(os.date("%H:%M:%S") .. " TREE-REBUILD ws=" .. tostring(key)
+        .. " why=" .. tostring(why) .. "\n")
+      f:close()
+    end
+  end)
+  pcall(tree_recalculate_inner, ctx)
+end
+
+tree_recalculate_inner = function(ctx)
     if #ctx.targets == 0 then return end
     local key = ws_key(ctx)
-    local want = key and desired_engine(key)
-    if want and want ~= "tree" and ENGINES[want] then
-      return ENGINES[want].recalculate(ctx)
-    end
     local st = key and ws_state(key)
       or { cols = {}, colW = {}, h = {}, missing = {}, geom = {}, rects = {} }
     reset_on_layout_change(st, "tree")
@@ -2279,6 +2335,9 @@ local tree_spec = {
           end
           local minimum = tree_minimum(st.tree, ctx.area)
           tree_render(st, st.tree, ctx.area, live, st.geom or {}, ctx.area, minimum)
+          attempt_recovery(ctx, key, st, "solve-fail")
+        else
+          st.recalc_fail_since = nil
         end
       else
         local minimum = tree_minimum(st.tree, ctx.area)
@@ -2289,6 +2348,33 @@ local tree_spec = {
         end
       end
     end
+end
+
+local tree_spec = {
+  recalculate = function(ctx)
+    if #ctx.targets == 0 then return end
+    local key = ws_key(ctx)
+    local want = key and desired_engine(key)
+    if want and want ~= "tree" and ENGINES[want] then
+      return ENGINES[want].recalculate(ctx)
+    end
+    -- Whole-body umbrella: the solve has its own pcall, but a raise in
+    -- reconcile/pointer/focus bookkeeping used to kill the render before
+    -- the solve ever ran — the workspace froze at resting panes with no
+    -- evidence. Now every failure is logged and persistent failure
+    -- escalates to a structure rebuild.
+    local ok, err = pcall(tree_recalculate_inner, ctx)
+    if ok then return end
+    local st = key and ws_state(key)
+    pcall(function()
+      local f = io.open("/tmp/focus-now-render-debug.log", "a")
+      if f then
+        f:write(os.date("%H:%M:%S") .. " RECALC-FAIL ws=" .. tostring(key)
+          .. " err=" .. tostring(err) .. "\n")
+        f:close()
+      end
+    end)
+    attempt_recovery(ctx, key, st, "recalc-fail")
   end,
 
   layout_msg = function(ctx, msg)

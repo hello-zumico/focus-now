@@ -152,6 +152,30 @@ leaves every window frozen at its last commit indefinitely because
 idle workspaces get no structural recalculate; this was the visible
 mechanism behind the sporadic 4-pane freeze.
 
+The 4-pane freeze — cause-independent protection (all hard-won):
+- The WHOLE recalculate body is wrapped, not just the solve: a raise in
+  `live_addrs`/`tree_reconcile`/focus bookkeeping killed the render
+  before the solve's own pcall ever ran, with zero evidence. Every
+  failure now logs RECALC-FAIL to /tmp/focus-now-render-debug.log.
+- Every window-object probe in the target loops (`live_addrs`, the
+  reconcile floating scan, the insert loop, `tree_focused`) is pcalled
+  — ONE mid-teardown object in ctx.targets used to abort the entire
+  render. Dead targets are treated as absent; the tree GC reaps them.
+- `tree_focused` falls back to the compositor's ACTIVE window when no
+  leaf carries focus_history_id — a focused-less solve renders resting
+  panes, the exact freeze symptom, without tripping any error path.
+- Persistent failure escalates: `attempt_recovery` fires after 5s of
+  continuous failure (throttled to once/60s) — clears the tree's
+  floors, drops sizes/geom/drag state, releases the hover freeze, and
+  rebuilds the structure fresh from live windows (`st.tree = nil` —
+  tree_leaves/tree_insert handle it). Both the outer umbrella and the
+  inner solve-fail path feed it; the failure timer clears on the first
+  successful solve. Recursion is bounded: the retried inner hitting
+  recovery again is throttle-blocked.
+- Renders log SOLVE-FAIL / NO-FOCUSED-LEAF / VERB-FROZEN / RECALC-FAIL
+  / TREE-REBUILD to /tmp/focus-now-render-debug.log — if panes are ever
+  seen again, that file names the culprit.
+
 Ghost-member pruning (closed/moved windows): `window.destroy` is a
 TRAP — its payload is an expired `HL.Window` object whose every field
 access errors (verified live: `tostring` prints `HL.Window(expired)`,

@@ -88,8 +88,8 @@ test("a disabled preset stuck on a lua provider gets released", () => {
 
 test("enabled tree expansion does not depend on a transient sizes overlay", () => {
   const source = read("columns.lua")
-  const start = source.indexOf('local tree_spec = {')
-  const end = source.indexOf("  layout_msg:", start)
+  const start = source.indexOf('tree_recalculate_inner = function(ctx)')
+  const end = source.indexOf("local tree_spec = {", start)
   const render = source.slice(start, end)
   assert.ok(render.includes("if opts_enabled and opts_expand then"))
   assert.ok(render.includes("st.sizes or {}"))

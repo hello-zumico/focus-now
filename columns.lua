@@ -3053,9 +3053,12 @@ hl.on("window.active", function(window)
   if not (window and window.address) then return end
   for _, tag in ipairs(window.tags or {}) do
     if tag == "pop" then
-      hl.dispatch(hl.dsp.window.bring_to_top({
-        window = "address:" .. tostring(window.address),
-      }))
+      -- bring_to_top takes no selector: it acts on the active window, and
+      -- this handler only fires for the window that just became active.
+      -- Passing one raised on EVERY focus event of a tagged window —
+      -- twice per event, since the broken constructor also left
+      -- hl.dispatch without a valid dispatcher.
+      hl.dispatch(hl.dsp.window.bring_to_top())
       return
     end
   end

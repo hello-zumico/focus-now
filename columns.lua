@@ -750,8 +750,22 @@ leaf_compliant = leaf_compliant or {}
 -- randomly popping windows out of the layout.
 leaf_min_overrides = leaf_min_overrides or {}
 
-local function note_shrink_refusal(a, size, target)
+local function note_shrink_refusal(a, size, target, both_axes)
   refuse_since[a] = nil
+  -- Small + refuses both axes = a fixed-size dialog that ended up tiled.
+  -- Tiling it is pure harm: collapsed it is a useless sliver, and focused
+  -- its frame jumps to the expanded box while the client stays small —
+  -- the window leaps out from under the cursor and hover focus instantly
+  -- lands on whatever rearranged underneath (devin's 388x125 "Can't
+  -- Connect" electron dialog always lost focus to virt-manager this way).
+  -- Float it like every other dialog: position stable, focus stable.
+  if both_axes and size.x and size.y and size.x <= 700 and size.y <= 500 then
+    pcall(function()
+      hl.dispatch(hl.dsp.window.float({ window = "address:" .. tostring(a), action = "on" }))
+      hl.dispatch(hl.dsp.window.center({ window = "address:" .. tostring(a) }))
+    end)
+    return
+  end
   local exo = leaf_compliant[a]
   if type(exo) == "table" and exo.w and exo.h then return end  -- proven shrinkable both axes
   -- Cap: a floor past half the monitor is never a real client minimum —
@@ -827,7 +841,13 @@ local function shrink_watchdog()
         -- while its guest boot-churned resolutions, then stuck forever
         -- because the floor itself prevented ever re-testing smaller.
         local now = os.time()
+        local bothExcess = ws.x > pl.cw + 24 and ws.y > pl.ch + 24
+        local smallBoth = ws.x <= 700 and ws.y <= 500
         local young = fn_opened_at_early and fn_opened_at_early[a] and (now - fn_opened_at_early[a] < 20)
+        -- The startup grace protects big main windows from churn snapshots;
+        -- a window small on both axes refusing both axes is already clearly
+        -- a fixed dialog, and waiting 20s leaves it unusable that long.
+        if bothExcess and smallBoth then young = false end
         local rs = refuse_since[a]
         if rs and rs.w and (math.abs(ws.x - rs.w) > 8 or math.abs(ws.y - rs.h) > 8) then rs = nil end
         if young then rs = nil end  -- startup grace: configures are not yet timely
@@ -838,7 +858,7 @@ local function shrink_watchdog()
           rs.w, rs.h = ws.x, ws.y
         end
         if now - rs.t >= 8 then
-          note_shrink_refusal(a, ws, { x = pl.cw, y = pl.ch })
+          note_shrink_refusal(a, ws, { x = pl.cw, y = pl.ch }, bothExcess)
         end
       else
         refuse_since[a] = nil
@@ -2541,6 +2561,59 @@ ENGINES.tree = tree_spec
 -- A config reload re-applies file-defined animations and drops the runtime
 -- windowsMove leaf — let the next recalculate re-write it.
 local register_management_binds
+-- Surface-refresh handshake. hyprctl reload thrashes every window through
+-- rapid reconfigures (layout unload -> fallback layout -> reload -> reclaim)
+-- and some clients end up with surfaces that never paint again: wallpaper
+-- shows inside their compartments while hyprctl reports correct positions —
+-- the user reads it as "gaps in the tiling". Identical-rect re-placement is
+-- a compositor no-op (deduped), so nothing ever unsticks them — observed
+-- live: one devin window invisible while its sibling painted fine, healed
+-- only when a float toggle forced genuinely different configures. The fix:
+-- shortly after load/reload, inflate every tiled window 16px for ~1.2s and
+-- then restore exact sizes — two forced size renegotiations per window.
+-- The resize must bypass wrap_window_dsp (tree targets get routed to the
+-- layout's resizepixel verb and never reach the client as a real resize).
+local function surface_refresh()
+  local orig = hl.dsp.window.__tree_wrapped_resize or hl.dsp.window.resize
+  if not orig then return end
+  local snapshot = {}
+  for _, w in ipairs(hl.get_windows() or {}) do
+    pcall(function()
+      if w.address and not w.floating and w.size and w.workspace
+         and w.size.x and w.size.x > 0 then
+        local a = tostring(w.address)
+        snapshot[a] = { x = w.size.x, y = w.size.y }
+        hl.dispatch(orig({ window = "address:" .. a, x = w.size.x + 16, y = w.size.y + 16, exact = true }))
+      end
+    end)
+  end
+  hl.timer(function()
+    for a, s in pairs(snapshot) do
+      pcall(function()
+        for _, w in ipairs(hl.get_windows() or {}) do
+          if tostring(w.address) == a and not w.floating and w.size and w.size.x then
+            -- Restore only while still inflated: any other size means the
+            -- layout or the user already reconfigured the window — that
+            -- reconfigure IS the renegotiation this refresh exists for.
+            if math.abs(w.size.x - (s.x + 16)) <= 2 and math.abs(w.size.y - (s.y + 16)) <= 2 then
+              hl.dispatch(orig({ window = "address:" .. a, x = s.x, y = s.y, exact = true }))
+            end
+          end
+        end
+      end)
+    end
+  end, { timeout = 1200, type = "oneshot" })
+end
+
+-- Let the layout settle after a reload before measuring sizes, or the
+-- restore pass writes pre-reload geometry over the correct resting rects.
+local function schedule_surface_refresh()
+  hl.timer(function()
+    pcall(surface_refresh)
+  end, { timeout = 1500, type = "oneshot" })
+end
+schedule_surface_refresh()
+
 hl.on("config.reloaded", function()
   anim_speed_written = 0
   -- hyprctl reload drops every lua bind, and this module stays in
@@ -2553,6 +2626,7 @@ hl.on("config.reloaded", function()
     config_cache = column_opts()
     register_pop_rule()
     emit_layout_claims()
+    schedule_surface_refresh()
   end, { timeout = 100, type = "oneshot" })
 end)
 

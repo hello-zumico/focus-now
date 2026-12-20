@@ -145,6 +145,23 @@ Detection rules, all hard-won:
   the umbrella clears overrides for that tree (genuine refusers
   re-record within seconds).
 
+Small fixed-size windows are DIALOGS — float them: a client small on
+both axes (<=700x500) refusing shrink in both axes is a fixed-size
+dialog trapped in the tiling layout. Tiling one is pure harm: collapsed
+it is a useless sliver, and focused its frame jumps to the expanded box
+while the client stays small — the window leaps out from under the
+cursor and hover focus instantly lands on whatever rearranged
+underneath (devin's 388x125 "Can't Connect" electron dialog always lost
+focus to virt-manager: click it, it jumps, the pointer is suddenly over
+virt-manager's sliver, micro-drift completes the theft). The watchdog
+floats+centers these instead of flooring them; the startup grace is
+skipped for the both-small-both-axes case because the evidence is
+unambiguous and 20s of unusable dialog is worse. Main windows escape
+the rule by size (devin 833x613, qemu 768x432) or by complying.
+Note the evidence limit: bothExcess needs a both-small squeeze target
+(37x37 corner sliver), so detection fires when the leaf rotates through
+one — usually seconds to minutes of normal focus churn.
+
 The render must never die: `tree_solve_render`/`tree_grid_render` run
 inside a pcall in `recalculate` — any failure falls back to the
 resting ratio render and clears the tree's overrides. A dead render
@@ -196,6 +213,32 @@ Deployment caveat: the service copies `columns.lua` from the plugin dir
 to `~/.config/hypr/focus-now-columns.lua` on start — edits to the
 generated file are overwritten. Edit `columns.lua` in the repo and copy
 to BOTH the plugin dir and `~/.config/hypr/`.
+
+Post-reload invisible windows (compositor-domain, mitigated):
+`hyprctl reload` thrashes every window through rapid reconfigures
+(layout unload -> fallback -> reload -> reclaim) and on this machine's
+hyprland fork (0.57.2-12, fractional scale 1.25) some clients end up
+with surfaces that NEVER paint again — wallpaper shows inside their
+compartments while hyprctl reports correct positions; the user reads it
+as "gaps in the tiling". Per-window stochastic (one devin window
+invisible while its sibling painted fine), and identical-rect
+re-placement is a compositor no-op so nothing self-heals. Never try to
+repair it with `debug.damage_tracking` — the workaround (trails fix,
+omarchy#21134) is a suspect in making repaint behavior worse and is
+removed. The mitigation is `surface_refresh` in columns.lua: ~1.5s
+after load and after every config.reloaded re-arm, inflate every tiled
+window 16px for ~1.2s, then restore exact sizes — two forced size
+renegotiations per window. The resize MUST bypass wrap_window_dsp via
+`__tree_wrapped_resize` (tree targets routed through the wrapper become
+layout resizepixel verbs and never reach the client as a real resize).
+Resize semantics verified live: `hl.dsp.window.resize({window=, x=, y=,
+exact=true})` is absolute, `relative=true` is a delta; testing requires
+a window older than the 8s popup-on-open grace or the probe is re-tiled
+and the wrapper swallows the resize. Restore skips any window no longer
+at the inflated size — that reconfigure is itself a renegotiation.
+Efficacy is best-effort: the exact handshake that unsticks a dead
+surface (resize vs move vs float) is unproven because stuck windows
+cannot be reproduced on demand.
 
 Floating windows are NOT layout targets: `live_addrs` and the
 `tree_reconcile` insert loop both skip `w.floating` — a floated window

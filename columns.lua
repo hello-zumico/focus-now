@@ -917,6 +917,9 @@ local function place_cell(t, r, area, a)
   local padB = math.max(0, math.min(capY, area.y + area.h - (r.y + r.h)))
   local x, y = r.x - padL, r.y - padT
   local w, h = r.w + padL + padR, r.h + padT + padB
+  -- Surface refresh: render every cell inflated for one pass so clients
+  -- renegotiate their surfaces (post-reload invisible-window unstick).
+  if fn_surface_inflate then w, h = w + fn_surface_inflate, h + fn_surface_inflate end
   -- Skip re-placing an identical rect: a second render for the same
   -- arrangement (emit overlay after the focus render, re-emitted plan)
   -- would re-dispatch a resize to the app — an identical-size configure
@@ -1794,6 +1797,7 @@ local function tree_place_client(t, r, box, area, a)
   end
   local w = math.min(box.w, math.max(minimum.w, r.w + left + right))
   local h = math.min(box.h, math.max(minimum.h, r.h + top + bottom))
+  if fn_surface_inflate then w, h = w + fn_surface_inflate, h + fn_surface_inflate end
   local x = math.max(box.x, math.min(r.x - left, box.x + box.w - w))
   local y = math.max(box.y, math.min(r.y - top, box.y + box.h - h))
   -- Same identical-rect dedupe as place_cell: re-rendering an unchanged
@@ -2569,39 +2573,26 @@ local register_management_binds
 -- a compositor no-op (deduped), so nothing ever unsticks them — observed
 -- live: one devin window invisible while its sibling painted fine, healed
 -- only when a float toggle forced genuinely different configures. The fix:
--- shortly after load/reload, inflate every tiled window 16px for ~1.2s and
--- then restore exact sizes — two forced size renegotiations per window.
--- The resize must bypass wrap_window_dsp (tree targets get routed to the
--- layout's resizepixel verb and never reach the client as a real resize).
+-- shortly after load/reload, render every window inflated 16px for ~1.2s
+-- then render correct sizes — two forced size renegotiations per window,
+-- delivered through the layout's own place path (external resizes of tiled
+-- windows are rejected outright; the layout owns tiled window sizes).
 local function surface_refresh()
-  local orig = hl.dsp.window.__tree_wrapped_resize or hl.dsp.window.resize
-  if not orig then return end
-  local snapshot = {}
-  for _, w in ipairs(hl.get_windows() or {}) do
-    pcall(function()
-      if w.address and not w.floating and w.size and w.workspace
-         and w.size.x and w.size.x > 0 then
-        local a = tostring(w.address)
-        snapshot[a] = { x = w.size.x, y = w.size.y }
-        hl.dispatch(orig({ window = "address:" .. a, x = w.size.x + 16, y = w.size.y + 16, exact = true }))
-      end
-    end)
-  end
+  -- External resizes of tiled windows are rejected outright (verified live:
+  -- sizes never change even for a frame — the layout owns them), so the
+  -- refresh must go through the layout's own place path: fn_surface_inflate
+  -- is honored inside place_cell/tree_place_client, and a noop layoutmsg
+  -- forces the compositor to re-run recalculate (verified: noop emits do
+  -- trigger a full render). Inflate for ~1.2s, then restore — two real
+  -- configure handshakes per window. Limitation: the layoutmsg targets the
+  -- active workspace; other workspaces refresh on their next natural
+  -- recalculate while the flag is up.
+  if fn_surface_inflate then return end
+  fn_surface_inflate = 16
+  pcall(function() hl.dispatch(hl.dsp.layout("noop")) end)
   hl.timer(function()
-    for a, s in pairs(snapshot) do
-      pcall(function()
-        for _, w in ipairs(hl.get_windows() or {}) do
-          if tostring(w.address) == a and not w.floating and w.size and w.size.x then
-            -- Restore only while still inflated: any other size means the
-            -- layout or the user already reconfigured the window — that
-            -- reconfigure IS the renegotiation this refresh exists for.
-            if math.abs(w.size.x - (s.x + 16)) <= 2 and math.abs(w.size.y - (s.y + 16)) <= 2 then
-              hl.dispatch(orig({ window = "address:" .. a, x = s.x, y = s.y, exact = true }))
-            end
-          end
-        end
-      end)
-    end
+    fn_surface_inflate = nil
+    pcall(function() hl.dispatch(hl.dsp.layout("noop")) end)
   end, { timeout = 1200, type = "oneshot" })
 end
 

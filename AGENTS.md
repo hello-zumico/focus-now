@@ -226,16 +226,24 @@ re-placement is a compositor no-op so nothing self-heals. Never try to
 repair it with `debug.damage_tracking` — the workaround (trails fix,
 omarchy#21134) is a suspect in making repaint behavior worse and is
 removed. The mitigation is `surface_refresh` in columns.lua: ~1.5s
-after load and after every config.reloaded re-arm, inflate every tiled
-window 16px for ~1.2s, then restore exact sizes — two forced size
-renegotiations per window. The resize MUST bypass wrap_window_dsp via
-`__tree_wrapped_resize` (tree targets routed through the wrapper become
-layout resizepixel verbs and never reach the client as a real resize).
-Resize semantics verified live: `hl.dsp.window.resize({window=, x=, y=,
-exact=true})` is absolute, `relative=true` is a delta; testing requires
-a window older than the 8s popup-on-open grace or the probe is re-tiled
-and the wrapper swallows the resize. Restore skips any window no longer
-at the inflated size — that reconfigure is itself a renegotiation.
+after load and after every config.reloaded re-arm, render every window
+inflated 16px for ~1.2s, then render correct sizes — two forced size
+renegotiations per window. The inflation MUST go through the layout's
+own place path (`fn_surface_inflate` honored in place_cell /
+tree_place_client): external resizes of tiled windows are rejected
+outright — verified live, `hl.dsp.window.resize` on a tiled window
+never lands even for a frame, whether or not it bypasses the wrapper —
+the compositor treats tiled sizes as layout-owned. The render trigger
+is a noop layoutmsg: `hl.dispatch(hl.dsp.layout("noop"))` forces a full
+recalculate of the active workspace (verified — sizes inflate within a
+second). Limitation: only the active workspace is triggered; other
+workspaces pick up the inflation on their next natural recalculate
+while the flag is up. Dispatcher semantics verified live (on FLOATING
+windows — tiled resize tests are invalid because the resize never
+lands): `hl.dsp.window.resize({window=, x=, y=, exact=true})` is
+absolute, `relative=true` is a delta; floating test probes must be
+older than the 8s popup-on-open grace or the unfloat machinery re-tiles
+them mid-test.
 Efficacy is best-effort: the exact handshake that unsticks a dead
 surface (resize vs move vs float) is unproven because stuck windows
 cannot be reproduced on demand.

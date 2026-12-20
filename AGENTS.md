@@ -243,6 +243,17 @@ must be a module global (not local) to stay eval-reachable for live
 verification; floating test probes must outlive the 8s popup-on-open
 grace or the unfloat machinery re-tiles them mid-test.
 
+Transient-loop breaker tuning (hard-won): the burst detector floats+tags
+openers when a workspace sees rapid window opens — the target is RESPAWN
+STORMS (~1 open per 150ms — apps destroying/recreating modal windows).
+The count threshold must be >=5: at 2-in-2s it tripped on Steam's normal
+startup (main window + offers open together), floating every Steam window
+including the 1411x720 main window, and there is NO clearing path — they
+stayed floating forever. Legitimate multi-window startups never reach 5.
+The size guard (skip windows >=1000 wide or >=700 tall) is the second
+defense — a window that big is never a modal transient. Verified live:
+5 rapid foot opens still floated+tagged; Steam restored to tiling.
+
 Floating windows are NOT layout targets: `live_addrs` and the
 `tree_reconcile` insert loop both skip `w.floating` — a floated window
 is pruned from the structure on the next recalc and an unfloated one

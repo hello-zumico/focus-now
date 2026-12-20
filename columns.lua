@@ -3101,22 +3101,34 @@ hl.on("window.open", function(window)
     else burst = { count = 1, addrs = { address } } end
     burst.last = now
     fn_open_burst[wsname] = burst
-    if burst.count >= 2 then
+    -- The signature is a storm — many rapid opens (~1 per 150ms observed).
+    -- Two opens in 2s is NOT a storm signature: ordinary apps open several
+    -- windows at startup (Steam's main window + offers tripped this and
+    -- every Steam window started floating — bad UX, and there was no
+    -- clearing path so they stayed floating forever). Five opens inside
+    -- the gap window still catches a storm in its first second while no
+    -- legitimate startup reaches it. Size guard: a window 1000px+ wide or
+    -- 700px+ tall is never a modal transient — never float it even when a
+    -- real storm rages around it.
+    if burst.count >= 5 then
       for _, a in ipairs(burst.addrs) do
         local sel = "address:" .. tostring(a)
         local w = hl.get_window(sel)
         if w then
-          hl.dispatch(hl.dsp.window.tag({ window = sel, tag = "+focus-now-dialog" }))
-          if not w.floating then
-            hl.dispatch(hl.dsp.window.float({ window = sel, action = "on" }))
-            local s = w.size
-            if s and math.min(s.x or 0, s.y or 0) < 400 then
-              hl.dispatch(hl.dsp.window.resize({
-                window = sel,
-                x = math.max(s.x or 0, 500), y = math.max(s.y or 0, 400),
-                relative = false,
-              }))
-              hl.dispatch(hl.dsp.window.center({ window = sel }))
+          local s = w.size
+          local big = s and ((s.x or 0) >= 1000 or (s.y or 0) >= 700)
+          if not big then
+            hl.dispatch(hl.dsp.window.tag({ window = sel, tag = "+focus-now-dialog" }))
+            if not w.floating then
+              hl.dispatch(hl.dsp.window.float({ window = sel, action = "on" }))
+              if s and math.min(s.x or 0, s.y or 0) < 400 then
+                hl.dispatch(hl.dsp.window.resize({
+                  window = sel,
+                  x = math.max(s.x or 0, 500), y = math.max(s.y or 0, 400),
+                  relative = false,
+                }))
+                hl.dispatch(hl.dsp.window.center({ window = sel }))
+              end
             end
           end
         end

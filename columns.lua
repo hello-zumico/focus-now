@@ -2930,6 +2930,15 @@ end
 local function unfloat_popup(address)
   local window = hl.get_window("address:" .. tostring(address))
   if not window or not window.floating then return end
+  -- Steam's secondary windows are exempt: Omarchy deliberately floats the
+  -- whole steam class and re-tiles ONLY the exact-title "Steam" main
+  -- window, because the fixed-size CEF dialogs cannot live in a tiling —
+  -- their transients die under the rearrangement churn (the Special Offers
+  -- popup tiled, never held focus for a second, and Steam withdrew the
+  -- window outright — gone from the dock, not just hidden). Mirror
+  -- Omarchy's split exactly: secondary windows keep their float, the main
+  -- client tiles.
+  if (window.class or "") == "steam" and (window.title or "") ~= "Steam" then return end
   -- A small float is a transient dialog — password prompts, auth agents,
   -- pinentries. It can never be a meaningful tile participant (fixed small
   -- size, nothing to expand into), and tiling it means every expansion

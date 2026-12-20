@@ -243,6 +243,18 @@ must be a module global (not local) to stay eval-reachable for live
 verification; floating test probes must outlive the 8s popup-on-open
 grace or the unfloat machinery re-tiles them mid-test.
 
+Steam windows cannot be force-tiled: Omarchy floats the whole steam
+class and re-tiles ONLY the exact-title "Steam" main window, and that
+split is load-bearing. Steam's secondary windows are fixed-size CEF
+dialogs whose transients die in a tiling — the Special Offers popup,
+force-tiled by unfloat_popup, never held focus for even a second during
+the rearrangement churn and Steam withdrew the window outright (gone
+from clients and the dock, not merely hidden). unfloat_popup exempts
+class steam unless the title is exactly "Steam". Verified live: main
+client tiles, sign-in/settings float at natural size and survive.
+Settings does survive tiling, but the popups do not — never "simplify"
+the exemption away.
+
 Transient-loop breaker tuning (hard-won): the burst detector floats+tags
 openers when a workspace sees rapid window opens — the target is RESPAWN
 STORMS (~1 open per 150ms — apps destroying/recreating modal windows).

@@ -225,28 +225,23 @@ invisible while its sibling painted fine), and identical-rect
 re-placement is a compositor no-op so nothing self-heals. Never try to
 repair it with `debug.damage_tracking` — the workaround (trails fix,
 omarchy#21134) is a suspect in making repaint behavior worse and is
-removed. The mitigation is `surface_refresh` in columns.lua: ~1.5s
-after load and after every config.reloaded re-arm, render every window
-inflated 16px for ~1.2s, then render correct sizes — two forced size
-renegotiations per window. The inflation MUST go through the layout's
-own place path (`fn_surface_inflate` honored in place_cell /
-tree_place_client): external resizes of tiled windows are rejected
-outright — verified live, `hl.dsp.window.resize` on a tiled window
-never lands even for a frame, whether or not it bypasses the wrapper —
-the compositor treats tiled sizes as layout-owned. The render trigger
-is a noop layoutmsg: `hl.dispatch(hl.dsp.layout("noop"))` forces a full
-recalculate of the active workspace (verified — sizes inflate within a
-second). Limitation: only the active workspace is triggered; other
-workspaces pick up the inflation on their next natural recalculate
-while the flag is up. Dispatcher semantics verified live (on FLOATING
-windows — tiled resize tests are invalid because the resize never
-lands): `hl.dsp.window.resize({window=, x=, y=, exact=true})` is
-absolute, `relative=true` is a delta; floating test probes must be
-older than the 8s popup-on-open grace or the unfloat machinery re-tiles
-them mid-test.
-Efficacy is best-effort: the exact handshake that unsticks a dead
-surface (resize vs move vs float) is unproven because stuck windows
-cannot be reproduced on demand.
+removed. The mitigation is `surface_refresh` in columns.lua: after
+load and after every config.reloaded re-arm, cycle every tiled window
+float-on/float-off (350ms each), then restore focus. Only the FLOAT
+TRANSITION unsticks dead surfaces — verified live on genuinely stuck
+windows (folio, virt-manager): resize-only renegotiation reached
+clients but never revived them, while a float toggle made them paint
+immediately and keep painting after re-tiling. External resizes of
+tiled windows are rejected outright anyway (never lands a frame; the
+compositor treats tiled sizes as layout-owned), so neither the direct
+dispatcher nor layout-place inflation can substitute. Cost: the tree
+re-inserts each window — arrangements can shuffle; acceptable for a
+once-per-reload pass. Gotchas, all bitten: `fullscreen` on window
+objects is a NUMBER and lua treats 0 as truthy — `not w.fullscreen`
+filters out EVERY window (use `(w.fullscreen or 0) == 0`); the refresh
+must be a module global (not local) to stay eval-reachable for live
+verification; floating test probes must outlive the 8s popup-on-open
+grace or the unfloat machinery re-tiles them mid-test.
 
 Floating windows are NOT layout targets: `live_addrs` and the
 `tree_reconcile` insert loop both skip `w.floating` — a floated window

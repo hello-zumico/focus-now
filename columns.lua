@@ -2577,28 +2577,69 @@ local register_management_binds
 -- then render correct sizes — two forced size renegotiations per window,
 -- delivered through the layout's own place path (external resizes of tiled
 -- windows are rejected outright; the layout owns tiled window sizes).
-local function surface_refresh()
-  -- External resizes of tiled windows are rejected outright (verified live:
-  -- sizes never change even for a frame — the layout owns them), so the
-  -- refresh must go through the layout's own place path: fn_surface_inflate
-  -- is honored inside place_cell/tree_place_client, and a noop layoutmsg
-  -- forces the compositor to re-run recalculate (verified: noop emits do
-  -- trigger a full render). Inflate for ~1.2s, then restore — two real
-  -- configure handshakes per window. Limitation: the layoutmsg targets the
-  -- active workspace; other workspaces refresh on their next natural
-  -- recalculate while the flag is up.
-  if fn_surface_inflate then return end
-  fn_surface_inflate = 16
-  pcall(function() hl.dispatch(hl.dsp.layout("noop")) end)
-  hl.timer(function()
-    fn_surface_inflate = nil
-    pcall(function() hl.dispatch(hl.dsp.layout("noop")) end)
-  end, { timeout = 1200, type = "oneshot" })
+function surface_refresh()
+  -- Resize-only renegotiation does NOT unstick dead surfaces — verified
+  -- live: the inflate/restore cycle reached clients (sizes measurably
+  -- inflated and restored) yet a stuck virt-manager window kept painting
+  -- wallpaper; only a FLOAT TOGGLE revived it (floated it painted,
+  -- re-tiled it kept painting). The float transition is the only proven
+  -- unstick, so the refresh cycles every tiled window float-on/float-off.
+  -- External resizes of tiled windows are rejected outright anyway (the
+  -- compositor treats tiled sizes as layout-owned — never lands a frame).
+  -- Cost: the tree re-inserts each window, so arrangements can shuffle;
+  -- focus is restored afterwards. Cheap enough for a once-per-reload pass.
+  if fn_surface_refreshing then return end
+  fn_surface_refreshing = true
+  pcall(function()
+    local f = io.open("/tmp/focus-now-render-debug.log", "a")
+    if f then f:write(os.date("%H:%M:%S") .. " SURFACE-REFRESH start\n") f:close() end
+  end)
+  local saved_active
+  pcall(function()
+    local a = hl.get_active_window()
+    if a and a.address then saved_active = tostring(a.address) end
+  end)
+  local addrs = {}
+  for _, w in ipairs(hl.get_windows() or {}) do
+    pcall(function()
+      if w.address and not w.floating and (w.fullscreen or 0) == 0 and w.workspace then
+        table.insert(addrs, tostring(w.address))
+      end
+    end)
+  end
+  pcall(function()
+    local f = io.open("/tmp/focus-now-render-debug.log", "a")
+    if f then f:write(os.date("%H:%M:%S") .. " SURFACE-REFRESH addrs=" .. #addrs .. "\n") f:close() end
+  end)
+  local i = 0
+  local function cycle()
+    i = i + 1
+    if i > #addrs then
+      fn_surface_refreshing = false
+      if saved_active then
+        pcall(function()
+          hl.dispatch(hl.dsp.focus({ window = "address:" .. saved_active }))
+        end)
+      end
+      return
+    end
+    local a = addrs[i]
+    pcall(function()
+      hl.dispatch(hl.dsp.window.float({ window = "address:" .. a, action = "on" }))
+    end)
+    hl.timer(function()
+      pcall(function()
+        hl.dispatch(hl.dsp.window.float({ window = "address:" .. a, action = "off" }))
+      end)
+      hl.timer(cycle, { timeout = 60, type = "oneshot" })
+    end, { timeout = 350, type = "oneshot" })
+  end
+  cycle()
 end
 
 -- Let the layout settle after a reload before measuring sizes, or the
 -- restore pass writes pre-reload geometry over the correct resting rects.
-local function schedule_surface_refresh()
+function schedule_surface_refresh()
   hl.timer(function()
     pcall(surface_refresh)
   end, { timeout = 1500, type = "oneshot" })

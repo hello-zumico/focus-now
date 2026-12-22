@@ -342,6 +342,21 @@ Floating expansion share is per-workspace: `columns.<ws>.floating =
 name and loads `columns` from `focus-now.json` itself (options argv only
 carries the globals).
 
+## Explicit float rules always win (window_floats_on_own)
+
+Popup-on-open logic never tiles a window that floats by explicit Omarchy
+rule: `window_floats_on_own` reads `o.floating_apps` (populated by
+omarchy's `o.window` in helpers.lua — class/title patterns of float
+rules, floated tags, and patterns of tagging rules) and matches with a
+small bounded regex engine (Hyprland rule matches are regexes, Lua
+patterns are not — unanchored search, step-limited backtracking because
+titles are untrusted). Both `popup_skip` and `unfloat_popup` consult it.
+The hardcoded steam-secondary exemption predates it and stays as
+documentation of WHY that split exists. `window_rule_tag` matches both
+`tag` and `tag*` (rule-applied form). Note `window.active`'s pop
+re-raise: `bring_to_top` takes NO selector (acts on active window) —
+passing one was a continuous-error bug, do not reintroduce it.
+
 ## Pop border + config persistence invariants
 
 `hl.window_rule`'s `border_color` is a two-color string

@@ -2597,18 +2597,357 @@ local fn_last_ws = {}
 local fn_opened_at = {}
 local fn_open_burst = {}
 
--- Popup-on-open: when the toggle is off, apps that open floating by their
--- Omarchy rules (Steam, portals, the floating-window tag set) get tiled —
--- a floating window hovers over everything and reads as a confusing popup.
--- Skip windows the user popped out (+pop / mid-restore), floating-mode
--- workspace members, and anything on a special workspace.
+-- Hyprland window-rule matches are regexes; Lua patterns are not. The small
+-- matcher below covers the regex subset Omarchy rules use (anchors, classes,
+-- groups, alternation, and ordinary quantifiers) so explicit float rules can
+-- be recognized without asking the compositor to rewrite rules for every open.
+-- It is a boolean matcher only, bounded because window titles are untrusted.
+local regex_compile_cache = {}
+
+local function regex_class_unit(kind, c)
+  if not c or c == "" then return false end
+  if kind == "d" then return c:match("%d") ~= nil end
+  if kind == "D" then return c:match("%d") == nil end
+  if kind == "s" then return c:match("%s") ~= nil end
+  if kind == "S" then return c:match("%s") == nil end
+  if kind == "w" then return c:match("[%w_]") ~= nil end
+  if kind == "W" then return c:match("[%w_]") == nil end
+  return false
+end
+
+local function regex_parse(pattern)
+  local pos = 1
+  local len = #pattern
+
+  local function peek()
+    if pos > len then return nil end
+    return pattern:sub(pos, pos)
+  end
+
+  local parse_alt
+
+  local function parse_escape()
+    local c = peek()
+    if not c then error("trailing escape") end
+    pos = pos + 1
+    if c == "d" or c == "D" or c == "s" or c == "S" or c == "w" or c == "W" then
+      return { type = "classunit", kind = c }
+    end
+    if c == "n" then return { type = "char", c = "\n" } end
+    if c == "r" then return { type = "char", c = "\r" } end
+    if c == "t" then return { type = "char", c = "\t" } end
+    return { type = "char", c = c }
+  end
+
+  local function parse_class()
+    pos = pos + 1 -- [
+    local neg = false
+    if peek() == "^" then
+      neg = true
+      pos = pos + 1
+    end
+    local items = {}
+    local first = true
+    while pos <= len do
+      if peek() == "]" and not first then
+        pos = pos + 1
+        return { type = "class", neg = neg, items = items }
+      end
+      first = false
+      local item
+      if peek() == "\\" then
+        pos = pos + 1
+        item = parse_escape()
+      else
+        item = { type = "char", c = peek() }
+        pos = pos + 1
+      end
+
+      -- A range is only a range when '-' is followed by a real end character.
+      if item.type == "char" and peek() == "-" and pos + 1 <= len and pattern:sub(pos + 1, pos + 1) ~= "]" then
+        pos = pos + 1
+        local endc
+        if peek() == "\\" then
+          pos = pos + 1
+          local escaped = parse_escape()
+          endc = escaped.type == "char" and escaped.c or nil
+        else
+          endc = peek()
+          pos = pos + 1
+        end
+        if endc then item = { type = "range", a = item.c, b = endc } end
+      end
+      items[#items + 1] = item
+    end
+    error("unterminated character class")
+  end
+
+  local function parse_atom()
+    local c = peek()
+    if not c then error("missing atom") end
+    if c == "^" then
+      pos = pos + 1
+      return { type = "anchor_start" }
+    end
+    if c == "$" then
+      pos = pos + 1
+      return { type = "anchor_end" }
+    end
+    if c == "." then
+      pos = pos + 1
+      return { type = "any" }
+    end
+    if c == "(" then
+      pos = pos + 1
+      if peek() == "?" and pattern:sub(pos + 1, pos + 1) == ":" then
+        pos = pos + 2
+      end
+      local node = parse_alt(")")
+      if peek() ~= ")" then error("unterminated group") end
+      pos = pos + 1
+      return { type = "group", node = node }
+    end
+    if c == "[" then
+      return parse_class()
+    end
+    if c == "\\" then
+      pos = pos + 1
+      return parse_escape()
+    end
+    if c == ")" then error("unmatched close parenthesis") end
+    pos = pos + 1
+    return { type = "char", c = c }
+  end
+
+  local function parse_quantifier()
+    local c = peek()
+    local minv, maxv
+    if c == "*" then
+      minv, maxv = 0, math.huge
+      pos = pos + 1
+    elseif c == "+" then
+      minv, maxv = 1, math.huge
+      pos = pos + 1
+    elseif c == "?" then
+      minv, maxv = 0, 1
+      pos = pos + 1
+    elseif c == "{" then
+      local save = pos
+      local body = pattern:match("^%b{}", pos)
+      if body then
+        local a, b = body:match("^%{(%d+),(%d*)%}$")
+        local only = body:match("^%{(%d+)%}$")
+        if a then
+          minv = tonumber(a)
+          maxv = b == "" and math.huge or tonumber(b)
+          pos = pos + #body
+        elseif only then
+          minv, maxv = tonumber(only), tonumber(only)
+          pos = pos + #body
+        end
+      end
+      if not minv then pos = save end
+    end
+    if not minv then return nil end
+    -- Lazy quantifiers have the same boolean result here; consume the marker.
+    if peek() == "?" then pos = pos + 1 end
+    return minv, maxv
+  end
+
+  local function parse_seq(stop)
+    local items = {}
+    while pos <= len do
+      local c = peek()
+      if c == "|" or (stop and c == stop) then break end
+      local atom = parse_atom()
+      local minv, maxv = parse_quantifier()
+      if minv then atom = { type = "repeat", node = atom, min = minv, max = maxv } end
+      items[#items + 1] = atom
+    end
+    return { type = "seq", items = items }
+  end
+
+  parse_alt = function(stop)
+    local alts = {}
+    while true do
+      alts[#alts + 1] = parse_seq(stop)
+      if peek() == "|" then pos = pos + 1 else break end
+    end
+    return { type = "alt", alts = alts }
+  end
+
+  local ok, ast = pcall(function()
+    local node = parse_alt(nil)
+    if pos <= len then error("trailing regex input") end
+    return node
+  end)
+  if not ok then return nil end
+  return ast
+end
+
+local regex_match_seq
+
+local function regex_class_match(atom, c)
+  if not c or c == "" then return false end
+  local found = false
+  for _, item in ipairs(atom.items or {}) do
+    if item.type == "char" and c == item.c then
+      found = true
+      break
+    elseif item.type == "range" and c >= item.a and c <= item.b then
+      found = true
+      break
+    elseif item.type == "classunit" and regex_class_unit(item.kind, c) then
+      found = true
+      break
+    end
+  end
+  if atom.neg then return not found end
+  return found
+end
+
+local function regex_match_repeat(atom, s, pos, cont, state, count)
+  state.steps = state.steps + 1
+  if state.steps > state.limit then return false end
+  count = count or 0
+
+  if count < atom.max then
+    local more = regex_match_seq({ atom.node }, 1, s, pos, function(nextpos)
+      if nextpos == pos then return false end
+      return regex_match_repeat(atom, s, nextpos, cont, state, count + 1)
+    end, state)
+    if more then return true end
+  end
+
+  if count >= atom.min then return cont(pos) end
+  return false
+end
+
+local function regex_match_atom(atom, s, pos, cont, state)
+  state.steps = state.steps + 1
+  if state.steps > state.limit then return false end
+
+  if atom.type == "char" then
+    local c = s:sub(pos + 1, pos + 1)
+    return c == atom.c and cont(pos + 1)
+  end
+  if atom.type == "any" then
+    return pos < #s and cont(pos + 1)
+  end
+  if atom.type == "classunit" then
+    return regex_class_unit(atom.kind, s:sub(pos + 1, pos + 1)) and cont(pos + 1)
+  end
+  if atom.type == "class" then
+    return regex_class_match(atom, s:sub(pos + 1, pos + 1)) and cont(pos + 1)
+  end
+  if atom.type == "anchor_start" then
+    return pos == 0 and cont(pos)
+  end
+  if atom.type == "anchor_end" then
+    return pos == #s and cont(pos)
+  end
+  if atom.type == "group" then
+    for _, seq in ipairs(atom.node.alts or {}) do
+      if regex_match_seq(seq.items, 1, s, pos, cont, state) then return true end
+    end
+    return false
+  end
+  if atom.type == "repeat" then
+    return regex_match_repeat(atom, s, pos, cont, state, 0)
+  end
+  return false
+end
+
+regex_match_seq = function(items, index, s, pos, cont, state)
+  state.steps = state.steps + 1
+  if state.steps > state.limit then return false end
+  if index > #items then return cont(pos) end
+  return regex_match_atom(items[index], s, pos, function(nextpos)
+    return regex_match_seq(items, index + 1, s, nextpos, cont, state)
+  end, state)
+end
+
+local function regex_match(pattern, text)
+  if type(pattern) ~= "string" or type(text) ~= "string" or pattern == "" then return false end
+  -- Rules in floating_apps are positive. A negative matcher is a workspace-mode
+  -- implementation detail, not evidence that the app floats on its own account.
+  if pattern:sub(1, 9) == "negative:" then return false end
+  if #text > 512 then text = text:sub(1, 512) end
+  local ast = regex_compile_cache[pattern]
+  if ast == nil then
+    ast = regex_parse(pattern) or false
+    regex_compile_cache[pattern] = ast
+  end
+  if not ast then return false end
+  local state = { steps = 0, limit = 20000 }
+  for start = 0, #text do
+    if regex_match_seq({ { type = "group", node = ast } }, 1, text, start, function() return true end, state) then
+      return true
+    end
+  end
+  return false
+end
+
+local function regex_list_match(patterns, text)
+  if type(text) ~= "string" or text == "" then return false end
+  for _, pattern in ipairs(patterns or {}) do
+    if regex_match(pattern, text) then return true end
+  end
+  return false
+end
+
+local function window_rule_tag(window, wanted)
+  for _, tag in ipairs(window.tags or {}) do
+    if tag == wanted or tag == wanted .. "*" then return true end
+  end
+  return false
+end
+
+-- Whether Omarchy explicitly floats this window: a direct float rule captured
+-- by o.window, a tag that a float-only rule floats, or a rule that applies
+-- such a tag. These windows are user configuration, not popup-like clients.
+local function window_floats_on_own(window)
+  if not window then return false end
+  local oo = rawget(_G, "o")
+  local floating = type(oo) == "table" and oo.floating_apps or nil
+  if type(floating) ~= "table" then return false end
+
+  local class = tostring(window.class or window.initial_class or "")
+  local initial_class = tostring(window.initial_class or "")
+  local title = tostring(window.title or window.initial_title or "")
+  local initial_title = tostring(window.initial_title or "")
+
+  if regex_list_match(floating.class, class) or regex_list_match(floating.class, initial_class)
+    or regex_list_match(floating.title, title) or regex_list_match(floating.title, initial_title) then
+    return true
+  end
+
+  for tag in pairs(floating.tags or {}) do
+    if window_rule_tag(window, tag) then return true end
+    for _, tagged in ipairs((floating.tagged or {})[tag] or {}) do
+      local value = tagged.key == "title" and (title ~= "" and title or initial_title)
+        or (class ~= "" and class or initial_class)
+      if regex_match(tagged.pattern, value) then return true end
+    end
+  end
+
+  return false
+end
+
+-- Popup-on-open: when the toggle is off, clients that merely open floating
+-- on their own get tiled — a floating window hovers over everything and reads
+-- as a confusing popup. Explicit Omarchy float rules are user configuration
+-- and always win. Also skip windows the user popped out (+pop / mid-restore),
+-- floating-mode workspace members, and anything on a special workspace.
 local function popup_skip(window)
   if not window or not window.floating then return true end
   local ws = window.workspace
   if ws and ws.name and ws.name:match("^special:") then return true end
+  if window_floats_on_own(window) then return true end
+  if window_rule_tag(window, "omarchy-floating-workspace") or window_rule_tag(window, "pop")
+    or window_rule_tag(window, "popup") then return true end
   for _, tag in ipairs(window.tags or {}) do
-    if tag == "omarchy-floating-workspace" or tag == "pop" or tag == "popup"
-      or tostring(tag):match("^focus%-now%-dialog") then return true end
+    if tostring(tag):match("^focus%-now%-dialog") then return true end
   end
   return false
 end
@@ -2628,11 +2967,12 @@ local function unfloat_popup(address)
   if restore and restore[address] then return end
   local ws = window.workspace
   if ws and ws.name and ws.name:match("^special:") then return end
-  local has_popup = false
+  if window_floats_on_own(window) then return end
+  if window_rule_tag(window, "omarchy-floating-workspace") or window_rule_tag(window, "pop")
+    or window_rule_tag(window, "floating-window") then return end
+  local has_popup = window_rule_tag(window, "popup")
   for _, tag in ipairs(window.tags or {}) do
-    if tag == "omarchy-floating-workspace" or tag == "pop" or tag == "floating-window"
-      or tostring(tag):match("^focus%-now%-dialog") then return end
-    if tag == "popup" then has_popup = true end
+    if tostring(tag):match("^focus%-now%-dialog") then return end
   end
   if has_popup then
     hl.dispatch(hl.dsp.window.tag({ window = "address:" .. tostring(address), tag = "-popup" }))
@@ -2841,13 +3181,11 @@ end)
 -- underneath. Re-raise whenever focus lands on it.
 hl.on("window.active", function(window)
   if not (window and window.address) then return end
-  for _, tag in ipairs(window.tags or {}) do
-    if tag == "pop" then
-      hl.dispatch(hl.dsp.window.bring_to_top({
-        window = "address:" .. tostring(window.address),
-      }))
-      return
-    end
+  if window_rule_tag(window, "pop") then
+    hl.dispatch(hl.dsp.window.bring_to_top({
+      window = "address:" .. tostring(window.address),
+    }))
+    return
   end
 end)
 

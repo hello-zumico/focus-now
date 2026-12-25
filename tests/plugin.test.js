@@ -577,3 +577,34 @@ test("import rejects non-object JSON without touching the config file", () => {
   }
   assert.ok(notices.some(n => String(n).includes("Import failed")))
 })
+
+test("layout entry points probe expired window objects instead of raising", () => {
+  const source = read("columns.lua")
+  const wsStart = source.indexOf("local function ws_key(ctx)")
+  const wsEnd = source.indexOf("local function active_window_address()", wsStart)
+  const wsKey = source.slice(wsStart, wsEnd)
+  assert.match(wsKey, /local ok, name = pcall\(function\(\)\s+local w = t\.window/)
+  assert.ok(source.includes("local function active_window_address()"))
+  assert.ok((source.match(/active_window_address\(\)/g) || []).length >= 4,
+    "flat/tree layout messages and the pointer engine must use the guarded active-window probe")
+})
+
+test("tree resize observes Super keysyms and has one drag-cadence branch", () => {
+  const source = read("columns.lua")
+  const superStart = source.indexOf("local function tree_super_held()")
+  const superEnd = source.indexOf("\nend", superStart)
+  const superHeld = source.slice(superStart, superEnd)
+  assert.ok(superHeld.includes('"Super_L"'))
+  assert.ok(superHeld.includes('"Super_R"'))
+  assert.ok(!superHeld.includes("hl.is_key_down, 125"))
+  assert.ok(!superHeld.includes("hl.is_key_down, 126"))
+
+  const ptrStart = source.indexOf("local function tree_pointer_engine(st, ctx)")
+  const ptrEnd = source.indexOf("local tree_recalculate_inner", ptrStart)
+  const pointer = source.slice(ptrStart, ptrEnd)
+  assert.equal(pointer.split("now - (st.rz.prev or 0) < 0.1").length - 1, 1)
+  assert.equal(pointer.split("st.rz = { t = now, count = 0, x0 = p.x, y0 = p.y }").length - 1, 2,
+    "ending a drag must keep a cursor baseline so the next burst cannot read nil coordinates")
+  assert.ok(pointer.includes("if not st.rz.x0 or not st.rz.y0 then"),
+    "corrupt or legacy drag state must re-baseline instead of raising")
+})

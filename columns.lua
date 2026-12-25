@@ -545,9 +545,21 @@ emit_layout_claims()
 
 local function ws_key(ctx)
   for _, t in ipairs(ctx.targets) do
-    local w = t.window
-    if w and w.workspace then return w.workspace.name end
+    local ok, name = pcall(function()
+      local w = t.window
+      if w and w.workspace then return w.workspace.name end
+      return nil
+    end)
+    if ok and name then return name end
   end
+  return nil
+end
+
+local function active_window_address()
+  local ok, aw = pcall(hl.get_active_window)
+  if not (ok and aw) then return nil end
+  local ok_addr, addr = pcall(function() return aw.address end)
+  if ok_addr then return addr end
   return nil
 end
 
@@ -1365,8 +1377,7 @@ local function flat_spec(name, outer)
         end
       else
         st.geom = {}
-        local aw = hl.get_active_window()
-        local a = aw and aw.address
+        local a = active_window_address()
         local ci, j
         if a then ci, j = col_of(st, a) end
         -- Returning false surfaces a compositor error notification; known
@@ -2131,9 +2142,11 @@ end
 -- only held modifier we can observe, and it's the modifier the resize
 -- bind uses.
 local function tree_super_held()
-  local ok1, a = pcall(hl.is_key_down, 125)
-  local ok2, b = pcall(hl.is_key_down, 126)
-  return (ok1 and a == true) or (ok2 and b == true)
+  local function down(key)
+    local ok, held = pcall(hl.is_key_down, key)
+    return ok and held == true
+  end
+  return down("Super_L") or down("Super_R") or down(133) or down(134)
 end
 
 -- Called at the top of the tree's recalculate, before render.
@@ -2180,17 +2193,14 @@ local function tree_pointer_engine(st, ctx)
     -- 0.5s clock run out so a released drag can't keep following.
     if st.rz.super and not tree_super_held() then
       drag_log("resize end (super released)")
-      st.rz = { t = now, count = 0 }
-    elseif now - (st.rz.prev or 0) < 0.1 then
-      drag_log("resize end (super released)")
-      st.rz = { t = now, count = 0 }
+      st.rz = { t = now, count = 0, x0 = p.x, y0 = p.y }
     elseif now - (st.rz.prev or 0) < 0.1 then
       tree_drag_apply(st.rz.base or {}, p.x - st.rz.x0, p.y - st.rz.y0)
       st.rz.prev = now
       st.rz.t = now
     elseif now - st.rz.t > 0.5 then
       drag_log("resize end")
-      st.rz = { t = now, count = 0 }
+      st.rz = { t = now, count = 0, x0 = p.x, y0 = p.y }
     end
     return
   end
@@ -2202,6 +2212,10 @@ local function tree_pointer_engine(st, ctx)
   st.rz.count = st.rz.count + 1
   st.rz.t = now
   if st.rz.count < 2 then return end
+  if not st.rz.x0 or not st.rz.y0 then
+    st.rz.x0, st.rz.y0 = p.x, p.y
+    return
+  end
   local moved = math.abs(p.x - st.rz.x0) + math.abs(p.y - st.rz.y0) >= 4
   if not moved then return end
   -- Two resize intents reach here through resizeTarget bursts:
@@ -2212,8 +2226,7 @@ local function tree_pointer_engine(st, ctx)
   local a, r = st.rz.a, nil
   if not a then
     a, r = tree_leaf_at(st, st.rz.x0, st.rz.y0)
-    local aw = hl.get_active_window()
-    local active = aw and aw.address
+    local active = active_window_address()
     if a and r then
       local nearEdge = (st.rz.x0 - r.x < EDGE_ZONE) or (r.x + r.w - st.rz.x0 < EDGE_ZONE)
         or (st.rz.y0 - r.y < EDGE_ZONE) or (r.y + r.h - st.rz.y0 < EDGE_ZONE)
@@ -2479,8 +2492,7 @@ local tree_spec = {
         return true
       end
 
-      local aw = hl.get_active_window()
-      local a = aw and aw.address
+      local a = active_window_address()
       local inTree = a and tree_find(st.tree, a)
       -- Silent no-ops keep compositor error notifications away for verbs
       -- that cannot apply (unfocused ghosts, floating focus).

@@ -482,6 +482,16 @@ local function register_pop_rule()
     border_size = 0,
     rounding = 0,
   })
+  -- Modal-ish dialogs (tiny windows floated at open, storm-floated
+  -- transients) get an amber frame — distinct from the red pop frame —
+  -- so the attention-demanding window is visible at a glance. Two colors:
+  -- the highlight must survive focus loss, since the whole point is that
+  -- the user may look at it while focus is elsewhere.
+  hl.window_rule({
+    name = "focus-now-dialog-border",
+    match = { tag = "focus-now-dialog" },
+    border_color = "rgba(eebb22ff) rgba(eebb22ff)",
+  })
 end
 register_pop_rule()
 
@@ -3459,6 +3469,7 @@ hl.on("window.open", function(window)
       and wsname and not wsname:match("^special:") then
       local sel = "address:" .. tostring(address)
       pcall(function()
+        hl.dispatch(hl.dsp.window.tag({ window = sel, tag = "+focus-now-dialog" }))
         hl.dispatch(hl.dsp.window.float({ window = sel, action = "on" }))
         hl.dispatch(hl.dsp.window.center({ window = sel }))
       end)
@@ -3560,6 +3571,37 @@ hl.on("window.active", function(window)
     -- hl.dispatch without a valid dispatcher.
     hl.dispatch(hl.dsp.window.bring_to_top())
     return
+  end
+  -- Modal-ish treatment for tagged dialogs. A tiny floating dialog is a
+  -- transient decision point, but hover focus makes it nearly unusable:
+  -- the smallest pointer drift off its frame hands focus to whatever tile
+  -- lies beneath and the dialog visually sinks behind an expanding window.
+  -- While one exists on a workspace, focus must stay on it until dismissed:
+  -- any focus move to a non-dialog window on the SAME workspace re-focuses
+  -- the dialog. Other workspaces stay free (workspace switching still
+  -- works), and focus moves between dialogs are allowed. The recursion
+  -- guard is structural: the re-focus fires this handler with the dialog
+  -- itself, which takes the raise branch and stops.
+  if window_rule_tag(window, "focus-now-dialog") then
+    hl.dispatch(hl.dsp.window.bring_to_top())
+    return
+  end
+  local ws = window.workspace
+  local wsname = ws and ws.name or nil
+  if wsname then
+    local ok, dialog = pcall(function()
+      local found = nil
+      for _, w in ipairs(hl.get_windows() or {}) do
+        if w.address and window_rule_tag(w, "focus-now-dialog") and w.floating and w.mapped ~= false then
+          local dws = w.workspace
+          if dws and dws.name == wsname then found = w end
+        end
+      end
+      return found
+    end)
+    if ok and dialog and dialog.address then
+      hl.dispatch(hl.dsp.focus({ window = "address:" .. tostring(dialog.address) }))
+    end
   end
 end)
 

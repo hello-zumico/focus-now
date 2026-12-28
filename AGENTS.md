@@ -243,6 +243,21 @@ must be a module global (not local) to stay eval-reachable for live
 verification; floating test probes must outlive the 8s popup-on-open
 grace or the unfloat machinery re-tiles them mid-test.
 
+Tagged dialogs are MODAL-ISH: windows tagged focus-now-dialog (tiny
+open-floats, storm-floated transients) pin focus on their workspace —
+any window.active event moving focus to a non-dialog window on the same
+workspace re-focuses the dialog (hl.dsp.focus, NOT hl.dsp.window.focus —
+the latter does not exist and fails silently). Other workspaces are
+exempt so workspace switching keeps working; recursion is structurally
+impossible since the re-focus fires the handler with the dialog itself,
+which takes the raise branch. The dialog also bring_to_top's on focus
+(same zero-arg caveat as pop) and gets an amber border via the
+focus-now-dialog-border windowrule — visually distinct from the red pop
+frame, written twice so it survives focus loss. Verified live: zenity
+probes float+tag at open, programmatic focus theft snaps back to the
+dialog within a second, amber frame renders. Escape hatch for the user
+is the dialog's own close button — that IS the modal contract.
+
 Tiny windows must float AT OPEN: anything opening with either dimension
 under 350px is a dialog (type specimen: devin's 388x125 "Can't Connect"
 electron popup). The shrink-refusal watchdog eventually proves fixed-size

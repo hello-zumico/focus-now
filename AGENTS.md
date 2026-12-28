@@ -243,6 +243,17 @@ must be a module global (not local) to stay eval-reachable for live
 verification; floating test probes must outlive the 8s popup-on-open
 grace or the unfloat machinery re-tiles them mid-test.
 
+Tiny windows must float AT OPEN: anything opening with either dimension
+under 350px is a dialog (type specimen: devin's 388x125 "Can't Connect"
+electron popup). The shrink-refusal watchdog eventually proves fixed-size
+nature and floats them, but only after ~4s of collapse-sliver squeezing
+and expansion jumps — during which the window churns out from under the
+cursor and hover focus bounces to whatever rearranged beneath, so the
+user physically cannot reach the dismiss button. The window.open handler
+floats+centers them before the tree ever claims them. No lua-exposed
+size hints exist (min_size/max_size/resizable all nil on HL.Window) —
+open-time size is the only fast signal. Verified with zenity probes.
+
 Steam windows cannot be force-tiled: Omarchy floats the whole steam
 class and re-tiles ONLY the exact-title "Steam" main window, and that
 split is load-bearing. Steam's secondary windows are fixed-size CEF

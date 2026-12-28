@@ -3442,6 +3442,28 @@ hl.on("window.open", function(window)
   fn_last_ws[window.address] = wsname
   fn_opened_at[window.address] = os.time()
   local address = window.address
+  -- Tiny windows are dialogs — float them AT OPEN, before the tree ever
+  -- claims them. No legitimate main window opens with either dimension
+  -- under 350px (devin's 388x125 "Can't Connect" dialog is the type
+  -- specimen). The shrink-refusal watchdog would eventually prove the
+  -- fixed-size dialog nature and float it, but only after ~4s of the
+  -- window being squeezed through collapse slivers and expansion jumps —
+  -- the position churn yanks it out from under the cursor and hover focus
+  -- bounces to whatever rearranged beneath, so the user can never even
+  -- reach the dismiss button. Floating here means the window never moves:
+  -- pointer enters, focus follows, done.
+  do
+    local s = window.size
+    if s and (s.x or 0) > 0 and (s.y or 0) > 0
+      and math.min(s.x or 0, s.y or 0) < 350
+      and wsname and not wsname:match("^special:") then
+      local sel = "address:" .. tostring(address)
+      pcall(function()
+        hl.dispatch(hl.dsp.window.float({ window = sel, action = "on" }))
+        hl.dispatch(hl.dsp.window.center({ window = sel }))
+      end)
+    end
+  end
   -- Transient-loop breaker: apps that open modal-ish windows without a
   -- transient hint land them tiled, the layouts collapse them, and the app
   -- destroys and respawns them on focus loss — a map/unmap storm (~1 open

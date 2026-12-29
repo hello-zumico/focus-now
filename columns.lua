@@ -2932,6 +2932,12 @@ local fn_last_ws = {}
 local fn_opened_at = {}
 fn_opened_at_early = fn_opened_at
 local fn_open_burst = {}
+-- Addresses floated by the tiny-dialog open path, stamped at float time.
+-- The reversal scan drops them on close, after 10s (the float is then
+-- accepted state — the user may have interacted with it deliberately),
+-- or when the window outgrows the tiny bounds — proof it was never a
+-- fixed dialog, so it untags and re-tiles.
+fn_tiny_dialogs = fn_tiny_dialogs or {}
 
 -- Hyprland window-rule matches are regexes; Lua patterns are not. The small
 -- matcher below covers the regex subset Omarchy rules use (anchors, classes,
@@ -3445,6 +3451,26 @@ hl.on("window.move_to_workspace", function(window)
   if window and window.address then prune_everywhere(window.address) end
 end)
 
+local function tiny_dialog_scan()
+  local now = os.time()
+  for a, stamped in pairs(fn_tiny_dialogs) do
+    pcall(function()
+      local w = hl.get_window("address:" .. tostring(a))
+      if not w then fn_tiny_dialogs[a] = nil return end
+      if now - stamped > 10 then fn_tiny_dialogs[a] = nil return end
+      local s = w.size
+      if s and math.min(s.x or 0, s.y or 0) >= 350 then
+        local sel = "address:" .. tostring(a)
+        hl.dispatch(hl.dsp.window.tag({ window = sel, tag = "-focus-now-dialog" }))
+        hl.dispatch(hl.dsp.window.float({ window = sel, action = "off" }))
+        fn_tiny_dialogs[a] = nil
+      end
+    end)
+  end
+  hl.timer(tiny_dialog_scan, { timeout = 1500, type = "oneshot" })
+end
+hl.timer(tiny_dialog_scan, { timeout = 1500, type = "oneshot" })
+
 hl.on("window.open", function(window)
   if not (window and window.address) then return end
   local ws = window.workspace
@@ -3452,28 +3478,33 @@ hl.on("window.open", function(window)
   fn_last_ws[window.address] = wsname
   fn_opened_at[window.address] = os.time()
   local address = window.address
-  -- Tiny windows are dialogs — float them AT OPEN, before the tree ever
-  -- claims them. No legitimate main window opens with either dimension
-  -- under 350px (devin's 388x125 "Can't Connect" dialog is the type
-  -- specimen). The shrink-refusal watchdog would eventually prove the
-  -- fixed-size dialog nature and float it, but only after ~4s of the
-  -- window being squeezed through collapse slivers and expansion jumps —
-  -- the position churn yanks it out from under the cursor and hover focus
-  -- bounces to whatever rearranged beneath, so the user can never even
-  -- reach the dismiss button. Floating here means the window never moves:
-  -- pointer enters, focus follows, done.
-  do
-    local s = window.size
-    if s and (s.x or 0) > 0 and (s.y or 0) > 0
-      and math.min(s.x or 0, s.y or 0) < 350
-      and wsname and not wsname:match("^special:") then
-      local sel = "address:" .. tostring(address)
-      pcall(function()
-        hl.dispatch(hl.dsp.window.tag({ window = sel, tag = "+focus-now-dialog" }))
-        hl.dispatch(hl.dsp.window.float({ window = sel, action = "on" }))
-        hl.dispatch(hl.dsp.window.center({ window = sel }))
-      end)
-    end
+  -- Tiny windows are dialogs — float them before the tree's squeeze churn
+  -- can yank them out from under the cursor. BUT NOT AT THE OPEN EVENT:
+  -- many clients (folio the type specimen) map small and resize to their
+  -- real geometry within a frame or two — reading size at open tags
+  -- full-size file managers as dialogs (the "everything opens with a
+  -- yellow border" regression). The check runs once the window has had
+  -- 250ms to settle, and fn_tiny_dialogs tracks the floats so a window
+  -- that outgrows the tiny bounds within its first 10s reverts — it was
+  -- never a dialog. No legitimate main window is still under 350px in
+  -- either dimension after settling (devin's 388x125 "Can't Connect"
+  -- dialog is the type specimen of the real kind).
+  if wsname and not wsname:match("^special:") then
+    hl.timer(function()
+      local w = hl.get_window("address:" .. tostring(address))
+      if not w then return end
+      local s = w.size
+      if s and (s.x or 0) > 0 and (s.y or 0) > 0
+        and math.min(s.x or 0, s.y or 0) < 350 then
+        local sel = "address:" .. tostring(address)
+        pcall(function()
+          hl.dispatch(hl.dsp.window.tag({ window = sel, tag = "+focus-now-dialog" }))
+          hl.dispatch(hl.dsp.window.float({ window = sel, action = "on" }))
+          hl.dispatch(hl.dsp.window.center({ window = sel }))
+        end)
+        fn_tiny_dialogs[address] = os.time()
+      end
+    end, { timeout = 250, type = "oneshot" })
   end
   -- Transient-loop breaker: apps that open modal-ish windows without a
   -- transient hint land them tiled, the layouts collapse them, and the app

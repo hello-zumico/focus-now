@@ -267,7 +267,14 @@ cursor and hover focus bounces to whatever rearranged beneath, so the
 user physically cannot reach the dismiss button. The window.open handler
 floats+centers them before the tree ever claims them. No lua-exposed
 size hints exist (min_size/max_size/resizable all nil on HL.Window) —
-open-time size is the only fast signal. Verified with zenity probes.
+open-time size is the only fast signal — BUT size at the open event is a
+phantom for many clients: folio (the file manager) maps small and resizes
+to real geometry within a frame or two, so checking synchronously at open
+tags full-size apps as dialogs (the "everything opens with a yellow
+border" regression). The check runs at +250ms instead, and a 1.5s
+reversal scan untags+re-tiles any tracked float that outgrows the tiny
+bounds within its first 10s — self-healing even if the timing races.
+Verified both directions live: folio tiles untagged, zenity floats.
 
 Steam windows cannot be force-tiled: Omarchy floats the whole steam
 class and re-tiles ONLY the exact-title "Steam" main window, and that

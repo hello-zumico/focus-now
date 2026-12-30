@@ -243,6 +243,15 @@ must be a module global (not local) to stay eval-reachable for live
 verification; floating test probes must outlive the 8s popup-on-open
 grace or the unfloat machinery re-tiles them mid-test.
 
+Lua runtime errors vanish: they flash in the compositor's error overlay
+and NOTHING logs them — not the hyprland log, not the journal, not
+configerrors (verified by hunting all three after a user sighting). Every
+hl.on handler in columns.lua is wrapped in fn_protect, which xpcalls the
+body and writes error + traceback to /tmp/focus-now-errors.log. When the
+user reports red error bars, READ THAT FILE FIRST. Note hl.get_window on
+a dead address returns nil cleanly (verified live) — the expired-object
+danger is field access on objects captured BEFORE teardown, not lookup.
+
 Tagged dialogs are MODAL-ISH: windows tagged focus-now-dialog (tiny
 open-floats, storm-floated transients) pin focus on their workspace —
 any window.active event moving focus to a non-dialog window on the same

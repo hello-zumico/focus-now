@@ -2668,7 +2668,7 @@ function schedule_surface_refresh()
 end
 schedule_surface_refresh()
 
-hl.on("config.reloaded", function()
+hl.on("config.reloaded", fn_protect("config.reloaded", function()
   anim_speed_written = 0
   -- hyprctl reload drops every lua bind, and this module stays in
   -- package.loaded so its top level never re-runs. Re-register the
@@ -2682,7 +2682,7 @@ hl.on("config.reloaded", function()
     emit_layout_claims()
     schedule_surface_refresh()
   end, { timeout = 100, type = "oneshot" })
-end)
+end))
 
 -- ---------- standard key translation ----------
 -- Only while the plugin is enabled.
@@ -3238,6 +3238,29 @@ local function regex_list_match(patterns, text)
   return false
 end
 
+-- Error capture: lua runtime errors flash in the compositor overlay and
+-- vanish without a trace — nothing logs them anywhere. Wrap every event
+-- handler and timer callback so the next failure lands here with its
+-- traceback instead of disappearing. /tmp is session-scoped, which is
+-- correct: the log is always about the current compositor run.
+local function fn_log_error(context, err)
+  pcall(function()
+    local f = io.open("/tmp/focus-now-errors.log", "a")
+    if not f then return end
+    f:write(os.date("%H:%M:%S") .. " [" .. tostring(context) .. "] " .. tostring(err) .. "\n")
+    f:write(debug.traceback("  ", 2) .. "\n")
+    f:close()
+  end)
+end
+
+local function fn_protect(context, fn)
+  return function(...)
+    local args = { ... }
+    xpcall(function() return fn(table.unpack(args)) end,
+      function(e) fn_log_error(context, e) return e end)
+  end
+end
+
 local function window_rule_tag(window, wanted)
   for _, tag in ipairs(window.tags or {}) do
     if tag == wanted or tag == wanted .. "*" then return true end
@@ -3402,8 +3425,8 @@ local function close_prune(window)
   prune_everywhere(addr)
 end
 
-hl.on("window.close", close_prune)
-hl.on("window.kill", close_prune)
+hl.on("window.close", fn_protect("window.close", close_prune))
+hl.on("window.kill", fn_protect("window.kill", close_prune))
 
 -- Validate the deserialized state against reality at load. hyprctl reload
 -- preserves addresses so live members survive; anything else — a ghost
@@ -3447,9 +3470,9 @@ end
 pcall(validate_loaded_state)
 
 
-hl.on("window.move_to_workspace", function(window)
+hl.on("window.move_to_workspace", fn_protect("window.move_to_workspace", function(window)
   if window and window.address then prune_everywhere(window.address) end
-end)
+end))
 
 local function tiny_dialog_scan()
   local now = os.time()
@@ -3471,7 +3494,7 @@ local function tiny_dialog_scan()
 end
 hl.timer(tiny_dialog_scan, { timeout = 1500, type = "oneshot" })
 
-hl.on("window.open", function(window)
+hl.on("window.open", fn_protect("window.open", function(window)
   if not (window and window.address) then return end
   local ws = window.workspace
   local wsname = ws and ws.name or nil
@@ -3568,7 +3591,7 @@ hl.on("window.open", function(window)
     if popup_unfloat_allowed() then unfloat_popup(address)
     elseif popup_tag_allowed() then tag_popup(address) end
   end, { timeout = 150, type = "oneshot" })
-end)
+end))
 
 -- Floats can also arrive after open — a dialog-title rule tags
 -- +floating-window, the title settles, the tag drops, and the float stays
@@ -3578,7 +3601,7 @@ end)
 -- The open-time grace keeps the retile to fresh windows so a deliberate
 -- float minutes later still works; the defer lets pop_window_out's +pop
 -- tag land before the window is judged.
-hl.on("window.update_rules", function(window)
+hl.on("window.update_rules", fn_protect("window.update_rules", function(window)
   if not (window and window.address) then return end
   local address = window.address
   hl.timer(function()
@@ -3587,12 +3610,12 @@ hl.on("window.update_rules", function(window)
     if popup_unfloat_allowed() then unfloat_popup(address)
     elseif popup_tag_allowed() then tag_popup(address) end
   end, { timeout = 80, type = "oneshot" })
-end)
+end))
 
 -- A focused pop stays above every unfocused window: pop-out raises once
 -- at pop time, but later renders and sibling focus raises can reorder it
 -- underneath. Re-raise whenever focus lands on it.
-hl.on("window.active", function(window)
+hl.on("window.active", fn_protect("window.active", function(window)
   if not (window and window.address) then return end
   if window_rule_tag(window, "pop") then
     -- bring_to_top takes no selector: it acts on the active window, and
@@ -3634,7 +3657,7 @@ hl.on("window.active", function(window)
       hl.dispatch(hl.dsp.focus({ window = "address:" .. tostring(dialog.address) }))
     end
   end
-end)
+end))
 
 -- Retro pass on load: windows that floated before this module came up
 -- (or slipped every event path) get tiled once. Pops, floating-workspace
@@ -3645,7 +3668,7 @@ hl.timer(function()
     if w.address then unfloat_popup(w.address) end
   end
 end, { timeout = 300, type = "oneshot" })
-hl.on("window.move_to_workspace", function(window, workspace)
+hl.on("window.move_to_workspace", fn_protect("window.move_to_workspace", function(window, workspace)
   if not window or not window.address then return end
   local previous = fn_last_ws[window.address]
   fn_last_ws[window.address] = workspace and workspace.name or
@@ -3681,4 +3704,4 @@ hl.on("window.move_to_workspace", function(window, workspace)
       follow = false,
     }))
   end, { timeout = 1, type = "oneshot" })
-end)
+end))

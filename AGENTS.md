@@ -248,7 +248,16 @@ and NOTHING logs them — not the hyprland log, not the journal, not
 configerrors (verified by hunting all three after a user sighting). Every
 hl.on handler in columns.lua is wrapped in fn_protect, which xpcalls the
 body and writes error + traceback to /tmp/focus-now-errors.log. When the
-user reports red error bars, READ THAT FILE FIRST. Note hl.get_window on
+user reports red error bars, READ THAT FILE FIRST. Hard-won ordering
+lesson: a lua module load aborts at the FIRST runtime error and
+everything after that line silently never registers — handlers, timers,
+whole subsystems. fn_protect was once inserted at its first-use anchor
+deep in the file while hl.on registrations hundreds of lines earlier
+referenced it — the module died at load with "attempt to call a nil
+value" and most of focus-now was secretly dead until the next deploy.
+loadfile() syntax checks do NOT catch this — only a real compositor
+load does, so verify deploys by watching for the error overlay (red
+banner, top of screen) after every reload, not just by linting. Note hl.get_window on
 a dead address returns nil cleanly (verified live) — the expired-object
 danger is field access on objects captured BEFORE teardown, not lookup.
 

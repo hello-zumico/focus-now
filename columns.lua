@@ -42,6 +42,29 @@
 -- State persists in ~/.local/state/focus-now-columns.txt across reloads.
 -- apply.js reads the "ws"/"col" lines as the authoritative slot structure.
 
+-- Error capture: lua runtime errors flash in the compositor overlay and
+-- vanish without a trace — nothing logs them anywhere. Wrap every event
+-- handler and timer callback so the next failure lands here with its
+-- traceback instead of disappearing. /tmp is session-scoped, which is
+-- correct: the log is always about the current compositor run.
+local function fn_log_error(context, err)
+  pcall(function()
+    local f = io.open("/tmp/focus-now-errors.log", "a")
+    if not f then return end
+    f:write(os.date("%H:%M:%S") .. " [" .. tostring(context) .. "] " .. tostring(err) .. "\n")
+    f:write(debug.traceback("  ", 2) .. "\n")
+    f:close()
+  end)
+end
+
+local function fn_protect(context, fn)
+  return function(...)
+    local args = { ... }
+    xpcall(function() return fn(table.unpack(args)) end,
+      function(e) fn_log_error(context, e) return e end)
+  end
+end
+
 local SEAM, EDGE = 7, 2
 -- Cell padding compensates what the compositor insets from a place() box:
 -- the border on every side plus the full gaps_in on internal sides (area
@@ -3236,29 +3259,6 @@ local function regex_list_match(patterns, text)
     if regex_match(pattern, text) then return true end
   end
   return false
-end
-
--- Error capture: lua runtime errors flash in the compositor overlay and
--- vanish without a trace — nothing logs them anywhere. Wrap every event
--- handler and timer callback so the next failure lands here with its
--- traceback instead of disappearing. /tmp is session-scoped, which is
--- correct: the log is always about the current compositor run.
-local function fn_log_error(context, err)
-  pcall(function()
-    local f = io.open("/tmp/focus-now-errors.log", "a")
-    if not f then return end
-    f:write(os.date("%H:%M:%S") .. " [" .. tostring(context) .. "] " .. tostring(err) .. "\n")
-    f:write(debug.traceback("  ", 2) .. "\n")
-    f:close()
-  end)
-end
-
-local function fn_protect(context, fn)
-  return function(...)
-    local args = { ... }
-    xpcall(function() return fn(table.unpack(args)) end,
-      function(e) fn_log_error(context, e) return e end)
-  end
 end
 
 local function window_rule_tag(window, wanted)
